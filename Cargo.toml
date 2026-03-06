@@ -1,0 +1,25 @@
+[package]
+name = "morex"
+version = "0.1.0"
+edition = "2021"
+description = "A fast, feature-rich Linux pager with vi-style search and Markdown rendering"
+license = "MIT"
+
+[[bin]]
+name = "morex"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.29"
+crossterm = "0.28"
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+comrak = "0.36"
+termimad = "0.30"
+syntect = "5"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
