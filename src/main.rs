@@ -1,6 +1,7 @@
 mod app;
 mod buffer;
 mod cli;
+mod markdown;
 mod search;
 mod ui;
 
@@ -108,6 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }));
 
     // Initial draw to get real terminal size
+    app.ensure_markdown_rendered();
     terminal.draw(|f| {
         let size = f.area();
         app.viewport_height = (size.height as usize).saturating_sub(1).max(1);
@@ -123,6 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 10. Event loop
     loop {
+        app.ensure_markdown_rendered();
         terminal.draw(|f| ui::draw(f, &app))?;
 
         if event::poll(Duration::from_millis(50))? {

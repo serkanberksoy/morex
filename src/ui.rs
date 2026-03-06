@@ -27,6 +27,16 @@ pub fn draw(frame: &mut Frame, app: &App) {
 }
 
 fn build_content_lines(app: &App, height: usize) -> Vec<Line<'static>> {
+    // When in markdown mode, use the pre-rendered cache (populated before draw).
+    if app.is_markdown {
+        if let Some(ref cache) = app.markdown_cache {
+            let total = cache.len();
+            let start = app.top_line.min(total);
+            let end = (start + height).min(total);
+            return cache[start..end].to_vec();
+        }
+    }
+
     let buffer = app.current_buffer();
     let total = buffer.lines.len();
     let start = app.top_line;

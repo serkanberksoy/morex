@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::text::Line;
 
 use crate::buffer::Buffer;
 use crate::cli::Cli;
@@ -41,6 +42,8 @@ pub struct App {
     pub is_markdown: bool,
     pub command_input: String,
     pub silent: bool,
+    /// Lazily populated rendered markdown lines (only used when is_markdown).
+    pub markdown_cache: Option<Vec<Line<'static>>>,
 }
 
 impl App {
@@ -63,7 +66,40 @@ impl App {
             is_markdown: false,
             command_input: String::new(),
             silent: config.silent,
+            markdown_cache: None,
         }
+    }
+
+    /// Populate `markdown_cache` if `is_markdown` and the cache is empty.
+    /// Call this once per event-loop iteration before `terminal.draw()`.
+    pub fn ensure_markdown_rendered(&mut self) {
+        if self.is_markdown && self.markdown_cache.is_none() {
+            let source = self.current_buffer().lines.join("\n");
+            self.markdown_cache = Some(crate::markdown::render(&source));
+        }
+    }
+
+    /// Return the lines to display: rendered markdown when applicable, or
+    /// the raw buffer lines converted to `Line<'static>`.
+    #[allow(dead_code)]
+    pub fn rendered_lines(&mut self) -> &[Line<'static>] {
+        self.ensure_markdown_rendered();
+        if self.is_markdown {
+            if let Some(ref cache) = self.markdown_cache {
+                return cache.as_slice();
+            }
+        }
+        // Fallback: raw lines — we store them in the cache for a uniform interface
+        if self.markdown_cache.is_none() {
+            let lines: Vec<Line<'static>> = self
+                .current_buffer()
+                .lines
+                .iter()
+                .map(|l| Line::raw(l.clone()))
+                .collect();
+            self.markdown_cache = Some(lines);
+        }
+        self.markdown_cache.as_deref().unwrap_or(&[])
     }
 
     pub fn current_buffer(&self) -> &Buffer {
