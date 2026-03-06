@@ -1,0 +1,120 @@
+use ratatui::{
+    layout::{Constraint, Direction, Layout},
+    style::{Color, Modifier, Style},
+    text::{Line, Span, Text},
+    widgets::Paragraph,
+    Frame,
+};
+
+use crate::app::{App, Mode};
+
+pub fn draw(frame: &mut Frame, app: &App) {
+    let size = frame.area();
+    if size.height < 2 {
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(1),    // content area
+            Constraint::Length(1), // status bar
+        ])
+        .split(size);
+
+    draw_content(frame, app, chunks[0]);
+    draw_status(frame, app, chunks[1]);
+}
+
+fn build_content_lines(app: &App, height: usize) -> Vec<Line<'static>> {
+    let buffer = app.current_buffer();
+    let total = buffer.lines.len();
+    let start = app.top_line;
+    let end = (start + height).min(total);
+
+    let mut lines: Vec<Line<'static>> = Vec::with_capacity(end.saturating_sub(start));
+
+    for line_idx in start..end {
+        let line_str = &buffer.lines[line_idx];
+
+        if app.search.has_pattern() && app.search.matches_on_line(line_idx) {
+            let spans_info = app.search.highlight_line(line_str, line_idx);
+            let spans: Vec<Span<'static>> = spans_info
+                .into_iter()
+                .map(|(range, is_match)| {
+                    let text = line_str[range].to_string();
+                    if is_match {
+                        Span::styled(
+                            text,
+                            Style::default()
+                                .bg(Color::Yellow)
+                                .fg(Color::Black)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                    } else {
+                        Span::raw(text)
+                    }
+                })
+                .collect();
+            lines.push(Line::from(spans));
+        } else {
+            lines.push(Line::raw(line_str.clone()))
+        }
+    }
+
+    lines
+}
+
+fn draw_content(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
+    let lines = build_content_lines(app, area.height as usize);
+    let content = Paragraph::new(Text::from(lines));
+    frame.render_widget(content, area);
+}
+
+fn draw_status(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
+    let status_style = Style::default()
+        .bg(Color::DarkGray)
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD);
+
+    let text = match &app.mode {
+        Mode::Search => {
+            format!("/{}_", app.search_input)
+        }
+        Mode::Command => {
+            format!(":{}_", app.command_input)
+        }
+        Mode::Normal => {
+            if let Some(msg) = &app.status_msg {
+                msg.clone()
+            } else {
+                let name = app.current_buffer().name();
+                let total = app.current_buffer().lines.len();
+                let current_line = app.top_line + 1;
+                let pct = if total == 0 {
+                    100u64
+                } else {
+                    let bottom = (app.top_line + app.viewport_height).min(total);
+                    ((bottom as u64) * 100 / total as u64).min(100)
+                };
+
+                if app.buffers.len() > 1 {
+                    format!(
+                        "[{}/{}] {}  Line {}/{}  ({}%)",
+                        app.file_idx + 1,
+                        app.buffers.len(),
+                        name,
+                        current_line,
+                        total,
+                        pct,
+                    )
+                } else {
+                    format!("{}  Line {}/{}  ({}%)", name, current_line, total, pct)
+                }
+            }
+        }
+    };
+
+    let status = Paragraph::new(text).style(status_style);
+    frame.render_widget(status, area);
+}

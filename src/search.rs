@@ -1,0 +1,226 @@
+use regex::Regex;
+use std::ops::Range;
+
+pub struct SearchState {
+    pattern: Option<Regex>,
+    pub matches: Vec<usize>,
+    current: usize,
+    pub origin: usize,
+}
+
+impl SearchState {
+    pub fn new() -> Self {
+        Self {
+            pattern: None,
+            matches: Vec::new(),
+            current: 0,
+            origin: 0,
+        }
+    }
+
+    pub fn set_pattern(&mut self, pat: &str, lines: &[String]) -> Result<(), regex::Error> {
+        if pat.is_empty() {
+            self.pattern = None;
+            self.matches.clear();
+            self.current = 0;
+            return Ok(());
+        }
+
+        let re = Regex::new(pat)?;
+        self.matches = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| if re.is_match(line) { Some(i) } else { None })
+            .collect();
+        self.pattern = Some(re);
+        self.current = 0;
+        Ok(())
+    }
+
+    /// Returns the line index of the next match, wrapping around.
+    pub fn next(&mut self) -> Option<usize> {
+        if self.matches.is_empty() {
+            return None;
+        }
+        let idx = self.matches[self.current];
+        self.current = (self.current + 1) % self.matches.len();
+        Some(idx)
+    }
+
+    /// Returns the line index of the previous match, wrapping around.
+    pub fn prev(&mut self) -> Option<usize> {
+        if self.matches.is_empty() {
+            return None;
+        }
+        if self.current == 0 {
+            self.current = self.matches.len() - 1;
+        } else {
+            self.current -= 1;
+        }
+        Some(self.matches[self.current])
+    }
+
+    /// Record the current top-line as origin before starting a new search.
+    pub fn reset_origin(&mut self, line: usize) {
+        self.origin = line;
+    }
+
+    /// Returns true if the given line index has at least one match.
+    pub fn matches_on_line(&self, line_idx: usize) -> bool {
+        self.matches.binary_search(&line_idx).is_ok()
+    }
+
+    /// Returns a list of byte ranges with a bool indicating whether each range
+    /// is a match span (true) or a non-match span (false).
+    pub fn highlight_line(&self, line: &str, line_idx: usize) -> Vec<(Range<usize>, bool)> {
+        let re = match &self.pattern {
+            Some(r) => r,
+            None => return vec![(0..line.len(), false)],
+        };
+
+        if !self.matches_on_line(line_idx) {
+            return vec![(0..line.len(), false)];
+        }
+
+        let mut spans: Vec<(Range<usize>, bool)> = Vec::new();
+        let mut pos = 0;
+
+        for m in re.find_iter(line) {
+            let start = m.start();
+            let end = m.end();
+
+            if pos < start {
+                spans.push((pos..start, false));
+            }
+            spans.push((start..end, true));
+            pos = end;
+        }
+
+        if pos < line.len() {
+            spans.push((pos..line.len(), false));
+        }
+
+        if spans.is_empty() {
+            spans.push((0..line.len(), false));
+        }
+
+        spans
+    }
+
+    pub fn has_pattern(&self) -> bool {
+        self.pattern.is_some()
+    }
+
+    #[allow(dead_code)]
+    pub fn pattern_str(&self) -> Option<&str> {
+        self.pattern.as_ref().map(|r| r.as_str())
+    }
+}
+
+impl Default for SearchState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn test_set_pattern_finds_matches() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello world", "foo bar", "hello again"]);
+        state.set_pattern("hello", &lines).unwrap();
+        assert_eq!(state.matches, vec![0, 2]);
+    }
+
+    #[test]
+    fn test_set_pattern_invalid_regex() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello"]);
+        let result = state.set_pattern("[invalid", &lines);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_next_wraps() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["aaa", "bbb", "aaa"]);
+        state.set_pattern("aaa", &lines).unwrap();
+        // matches at [0, 2]
+        assert_eq!(state.next(), Some(0));
+        assert_eq!(state.next(), Some(2));
+        assert_eq!(state.next(), Some(0)); // wraps
+    }
+
+    #[test]
+    fn test_prev_wraps() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["aaa", "bbb", "aaa"]);
+        state.set_pattern("aaa", &lines).unwrap();
+        // current starts at 0; prev should go to last
+        assert_eq!(state.prev(), Some(2)); // current was 0 → wraps to last
+        assert_eq!(state.prev(), Some(0));
+    }
+
+    #[test]
+    fn test_next_empty_matches() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello"]);
+        state.set_pattern("zzz", &lines).unwrap();
+        assert_eq!(state.next(), None);
+    }
+
+    #[test]
+    fn test_matches_on_line() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello", "world"]);
+        state.set_pattern("hello", &lines).unwrap();
+        assert!(state.matches_on_line(0));
+        assert!(!state.matches_on_line(1));
+    }
+
+    #[test]
+    fn test_highlight_line_single_match() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello world"]);
+        state.set_pattern("world", &lines).unwrap();
+        let spans = state.highlight_line("hello world", 0);
+        // expect: (0..6, false), (6..11, true)
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0], (0..6, false));
+        assert_eq!(spans[1], (6..11, true));
+    }
+
+    #[test]
+    fn test_highlight_line_no_match() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello", "world"]);
+        state.set_pattern("hello", &lines).unwrap();
+        // line_idx 1 has no match
+        let spans = state.highlight_line("world", 1);
+        assert_eq!(spans, vec![(0..5, false)]);
+    }
+
+    #[test]
+    fn test_highlight_line_match_at_start() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello world"]);
+        state.set_pattern("hello", &lines).unwrap();
+        let spans = state.highlight_line("hello world", 0);
+        assert_eq!(spans[0], (0..5, true));
+        assert_eq!(spans[1], (5..11, false));
+    }
+
+    #[test]
+    fn test_reset_origin() {
+        let mut state = SearchState::new();
+        state.reset_origin(42);
+        assert_eq!(state.origin, 42);
+    }
+}
