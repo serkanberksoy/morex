@@ -130,3 +130,23 @@ Commit: 00ed47b
 - cargo clippy -- -D warnings: clean
 - cargo test: 53/53 passed, 0 failed
 - Status: APPROVED
+
+### [AGENT-1] DONE 2026-03-08 — gate heavy QA tests behind MOREX_PERF_TESTS=1 (commit a33390f)
+- Culprits: TestStartupTime_{Small,Medium,Large}File (5–25 subprocess-seconds each) + TestPipeLarge (5s timeout, 500KB pipe)
+- Fix: skipUnlessPerfEnabled() guard in perf_test.go; os.Getenv guard in pipe_test.go
+- Normal dev: go test ./... skips all 4 tests
+- CI/on-demand: MOREX_PERF_TESTS=1 go test ./... -v -timeout 120s
+
+### [AGENT-1] DONE 2026-03-08 — added T-42 to backlog
+- T-42: end-of-project review of all perf tests, load tests, and benchmarks
+
+| P4 | T-42 | OPEN | qa: review and harden all perf/load/benchmark tests (coverage, thresholds, CI integration) | Agent 4 |
+
+### [AGENT-2] STARTED 2026-03-08 — batch 1: T-25 T-28 T-29 T-12 T-13 T-22 T-30 T-31
+
+### [AGENT-1] DONE 2026-03-08 — system load fix: Agent 4 must not run cargo build --release
+- Problem: cargo build --release on a Ryzen 9 5900X consumes all cores + 350MB+ RAM, bricks machine
+- Fix applied: Agent 4 MUST use target/debug/morex (already built by Agent 2's cargo test)
+- Agent 4 should only run: `cargo build` (debug, fast) if binary missing, never --release
+- Do NOT run Agent 3 + Agent 4 in parallel if either needs to compile
+- MOREX_PERF_TESTS=1 tests still work with debug binary

@@ -153,12 +153,17 @@ impl App {
         if target != self.file_idx {
             self.file_idx = target;
             self.top_line = 0;
+            self.markdown_cache = None;
         }
     }
 
     pub fn prev_file(&mut self, n: usize) {
-        self.file_idx = self.file_idx.saturating_sub(n);
-        self.top_line = 0;
+        let prev = self.file_idx.saturating_sub(n);
+        if prev != self.file_idx {
+            self.file_idx = prev;
+            self.top_line = 0;
+            self.markdown_cache = None;
+        }
     }
 
     pub fn at_eof(&self) -> bool {
@@ -352,7 +357,8 @@ impl App {
             // Jump to end
             KeyCode::Char('G') | KeyCode::Char('>') => {
                 self.pending_count = String::new();
-                self.jump_to_line(usize::MAX);
+                let target = self.max_top();
+                self.jump_to_line(target);
             }
 
             // Show position info
@@ -685,5 +691,48 @@ mod tests {
         let mut app = App::new(vec![buf], &cli);
         app.prev_file(100);
         assert_eq!(app.file_idx, 0);
+    }
+
+    #[test]
+    fn test_markdown_cache_cleared_on_next_file() {
+        let cli = Cli::parse_from(["morex"]);
+        let buf1 = Buffer {
+            lines: vec!["# Hello".to_string(), "world".to_string()],
+            source: Source::Stdin,
+        };
+        let buf2 = Buffer {
+            lines: vec!["# Second".to_string(), "file".to_string()],
+            source: Source::Stdin,
+        };
+        let mut app = App::new(vec![buf1, buf2], &cli);
+        app.viewport_height = 10;
+        app.viewport_width = 80;
+        app.is_markdown = true;
+        app.ensure_markdown_rendered();
+        assert!(app.markdown_cache.is_some());
+        app.next_file(1);
+        assert!(app.markdown_cache.is_none());
+    }
+
+    #[test]
+    fn test_markdown_cache_cleared_on_prev_file() {
+        let cli = Cli::parse_from(["morex"]);
+        let buf1 = Buffer {
+            lines: vec!["# First".to_string()],
+            source: Source::Stdin,
+        };
+        let buf2 = Buffer {
+            lines: vec!["# Second".to_string()],
+            source: Source::Stdin,
+        };
+        let mut app = App::new(vec![buf1, buf2], &cli);
+        app.viewport_height = 10;
+        app.viewport_width = 80;
+        app.is_markdown = true;
+        app.file_idx = 1;
+        app.ensure_markdown_rendered();
+        assert!(app.markdown_cache.is_some());
+        app.prev_file(1);
+        assert!(app.markdown_cache.is_none());
     }
 }
