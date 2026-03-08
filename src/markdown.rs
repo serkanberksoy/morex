@@ -9,12 +9,13 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::sync::OnceLock;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::ThemeSet;
+use syntect::highlighting::{Theme, ThemeSet};
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
 static THEME_SET: OnceLock<ThemeSet> = OnceLock::new();
+static THEME: OnceLock<Theme> = OnceLock::new();
 
 // ---------------------------------------------------------------------------
 // Accent colours (shared between renderer and tests)
@@ -54,12 +55,18 @@ pub fn render(lines: &[String], viewport_width: usize) -> Vec<Line<'static>> {
 
     // Syntect resources — loaded once via OnceLock (data is embedded).
     let ss = SYNTAX_SET.get_or_init(SyntaxSet::load_defaults_newlines);
-    let ts = THEME_SET.get_or_init(ThemeSet::load_defaults);
-    let theme = ts.themes["base16-ocean.dark"].clone();
+    let theme = THEME.get_or_init(|| {
+        let ts = THEME_SET.get_or_init(ThemeSet::load_defaults);
+        ts.themes
+            .get("base16-ocean.dark")
+            .or_else(|| ts.themes.values().next())
+            .cloned()
+            .unwrap_or_default()
+    });
 
     let mut out: Vec<Line<'static>> = Vec::new();
     let ctx = Context::default();
-    render_node(root, &ctx, &mut out, viewport_width, ss, &theme);
+    render_node(root, &ctx, &mut out, viewport_width, ss, theme);
     out
 }
 
@@ -776,6 +783,27 @@ mod tests {
             }),
             "link text must be LINK_COLOR and underlined"
         );
+    }
+
+    // -- Theme fallback -----------------------------------------------------
+
+    /// Verify that the renderer does not panic when processing a fenced code
+    /// block regardless of whether "base16-ocean.dark" is present in the
+    /// ThemeSet.  The safe `.get()` / `.values().next()` / `unwrap_or_default`
+    /// chain must always yield a usable Theme.
+    #[test]
+    fn test_fenced_code_block_does_not_panic_with_theme() {
+        let src = "```rust\nfn hello() -> &'static str {\n    \"world\"\n}\n```";
+        // Must not panic; result must have borders and at least one content line.
+        let result = render(&lines_from(src), 80);
+        assert!(
+            result.len() >= 3,
+            "expected top border + content + bottom border"
+        );
+        let top = span_text(&result[0]);
+        let bot = span_text(result.last().unwrap());
+        assert!(top.contains('┌'), "top border missing");
+        assert!(bot.contains('└'), "bottom border missing");
     }
 
     // -- Multiple paragraphs ------------------------------------------------
