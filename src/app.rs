@@ -74,8 +74,9 @@ impl App {
     /// Call this once per event-loop iteration before `terminal.draw()`.
     pub fn ensure_markdown_rendered(&mut self) {
         if self.is_markdown && self.markdown_cache.is_none() {
-            let source = self.current_buffer().lines.join("\n");
-            self.markdown_cache = Some(crate::markdown::render(&source));
+            let lines = self.current_buffer().lines.clone();
+            let vw = self.viewport_width;
+            self.markdown_cache = Some(crate::markdown::render(&lines, vw));
         }
     }
 
@@ -356,8 +357,30 @@ impl App {
 
             // Show position info
             KeyCode::Char('=') => {
-                self.pending_count = String::new();
-                self.status_msg = Some(self.status_normal());
+                self.get_count();
+                let name = self.current_buffer().name();
+                let total = self.total_lines();
+                let current_line = self.top_line + 1;
+                let pct = if total == 0 {
+                    100u64
+                } else {
+                    let bottom = (self.top_line + self.viewport_height).min(total);
+                    ((bottom as u64) * 100 / total as u64).min(100)
+                };
+                let msg = if self.buffers.len() > 1 {
+                    format!(
+                        "[{}/{}] {}  Line {}/{}  ({}%)",
+                        self.file_idx + 1,
+                        self.buffers.len(),
+                        name,
+                        current_line,
+                        total,
+                        pct,
+                    )
+                } else {
+                    format!("{}  Line {}/{}  ({}%)", name, current_line, total, pct)
+                };
+                self.status_msg = Some(msg);
             }
 
             // Help
@@ -534,14 +557,26 @@ impl App {
 
         let line_arg = format!("+{}", self.top_line + 1);
 
+        let _ = crossterm::terminal::disable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
+
         let _ = std::process::Command::new(&editor)
             .arg(&line_arg)
             .arg(&file)
             .status();
+
+        let _ = crossterm::terminal::enable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
     }
 
     fn run_shell(&mut self, cmd: &str) {
+        let _ = crossterm::terminal::disable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
+
         let _ = std::process::Command::new("sh").arg("-c").arg(cmd).status();
+
+        let _ = crossterm::terminal::enable_raw_mode();
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
     }
 }
 

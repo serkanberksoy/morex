@@ -13,7 +13,7 @@ impl SearchState {
         Self {
             pattern: None,
             matches: Vec::new(),
-            current: 0,
+            current: usize::MAX,
             origin: 0,
         }
     }
@@ -22,7 +22,7 @@ impl SearchState {
         if pat.is_empty() {
             self.pattern = None;
             self.matches.clear();
-            self.current = 0;
+            self.current = usize::MAX;
             return Ok(());
         }
 
@@ -33,7 +33,7 @@ impl SearchState {
             .filter_map(|(i, line)| if re.is_match(line) { Some(i) } else { None })
             .collect();
         self.pattern = Some(re);
-        self.current = 0;
+        self.current = usize::MAX;
         Ok(())
     }
 
@@ -42,9 +42,9 @@ impl SearchState {
         if self.matches.is_empty() {
             return None;
         }
-        let idx = self.matches[self.current];
-        self.current = (self.current + 1) % self.matches.len();
-        Some(idx)
+        let len = self.matches.len();
+        self.current = self.current.wrapping_add(1) % len;
+        Some(self.matches[self.current])
     }
 
     /// Returns the line index of the previous match, wrapping around.
@@ -52,17 +52,19 @@ impl SearchState {
         if self.matches.is_empty() {
             return None;
         }
-        if self.current == 0 {
-            self.current = self.matches.len() - 1;
+        let len = self.matches.len();
+        self.current = if self.current == 0 || self.current == usize::MAX {
+            len - 1
         } else {
-            self.current -= 1;
-        }
+            self.current - 1
+        };
         Some(self.matches[self.current])
     }
 
     /// Record the current top-line as origin before starting a new search.
     pub fn reset_origin(&mut self, line: usize) {
         self.origin = line;
+        self.current = usize::MAX;
     }
 
     /// Returns true if the given line index has at least one match.
@@ -111,7 +113,7 @@ impl SearchState {
         self.pattern.is_some()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn pattern_str(&self) -> Option<&str> {
         self.pattern.as_ref().map(|r| r.as_str())
     }
@@ -152,7 +154,7 @@ mod tests {
         let mut state = SearchState::new();
         let lines = make_lines(&["aaa", "bbb", "aaa"]);
         state.set_pattern("aaa", &lines).unwrap();
-        // matches at [0, 2]
+        // matches at [0, 2]; current starts at usize::MAX so first next() → index 0
         assert_eq!(state.next(), Some(0));
         assert_eq!(state.next(), Some(2));
         assert_eq!(state.next(), Some(0)); // wraps
@@ -163,9 +165,18 @@ mod tests {
         let mut state = SearchState::new();
         let lines = make_lines(&["aaa", "bbb", "aaa"]);
         state.set_pattern("aaa", &lines).unwrap();
-        // current starts at 0; prev should go to last
-        assert_eq!(state.prev(), Some(2)); // current was 0 → wraps to last
+        // current starts at usize::MAX; prev should go to last match
+        assert_eq!(state.prev(), Some(2)); // usize::MAX treated as "before start" → wraps to last
         assert_eq!(state.prev(), Some(0));
+    }
+
+    #[test]
+    fn test_pattern_str() {
+        let mut state = SearchState::new();
+        assert_eq!(state.pattern_str(), None);
+        let lines = make_lines(&["hello"]);
+        state.set_pattern("hello", &lines).unwrap();
+        assert_eq!(state.pattern_str(), Some("hello"));
     }
 
     #[test]

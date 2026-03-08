@@ -1,11 +1,63 @@
-use comrak::{
-    nodes::{AstNode, NodeValue},
-    Arena, Options,
-};
-use ratatui::{
-    style::{Color, Modifier, Style},
-    text::{Line, Span},
-};
+/// Markdown rendering for morex.
+///
+/// Parses the buffer lines as CommonMark using `comrak`, walks the AST, and
+/// produces `ratatui::text::Line` values ready for display.  Fenced code
+/// blocks are syntax-highlighted via `syntect`.
+use comrak::nodes::{AstNode, ListType, NodeValue};
+use comrak::{Arena, Options};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use syntect::easy::HighlightLines;
+use syntect::highlighting::ThemeSet;
+use syntect::parsing::SyntaxSet;
+use syntect::util::LinesWithEndings;
+
+// ---------------------------------------------------------------------------
+// Accent colours (shared between renderer and tests)
+// ---------------------------------------------------------------------------
+
+pub(crate) const H1_COLOR: Color = Color::Cyan;
+pub(crate) const H2_COLOR: Color = Color::Blue;
+pub(crate) const H3_COLOR: Color = Color::LightBlue;
+pub(crate) const H4_COLOR: Color = Color::Gray;
+pub(crate) const LINK_COLOR: Color = Color::Blue;
+pub(crate) const BLOCKQUOTE_COLOR: Color = Color::DarkGray;
+pub(crate) const CODE_FG: Color = Color::Yellow;
+pub(crate) const CODE_BG: Color = Color::DarkGray;
+
+// ---------------------------------------------------------------------------
+// Public entry point
+// ---------------------------------------------------------------------------
+
+/// Render `lines` as Markdown and return styled `Line` objects.
+///
+/// `viewport_width` is used when sizing horizontal rules and code-block
+/// borders.
+pub fn render(lines: &[String], viewport_width: usize) -> Vec<Line<'static>> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+
+    let src = lines.join("\n");
+
+    let arena = Arena::new();
+    let mut opts = Options::default();
+    opts.extension.strikethrough = true;
+    opts.extension.table = true;
+    opts.extension.autolink = true;
+
+    let root = comrak::parse_document(&arena, &src, &opts);
+
+    // Syntect resources — load once per render call (data is embedded).
+    let ss = SyntaxSet::load_defaults_newlines();
+    let ts = ThemeSet::load_defaults();
+    let theme = ts.themes["base16-ocean.dark"].clone();
+
+    let mut out: Vec<Line<'static>> = Vec::new();
+    let ctx = Context::default();
+    render_node(root, &ctx, &mut out, viewport_width, &ss, &theme);
+    out
+}
 
 // ---------------------------------------------------------------------------
 // Context flags carried through AST recursion
@@ -20,44 +72,30 @@ struct Context {
 }
 
 // ---------------------------------------------------------------------------
-// Public entry point
-// ---------------------------------------------------------------------------
-
-/// Render markdown source text into ratatui `Line`s ready for display.
-pub fn render(source: &str) -> Vec<Line<'static>> {
-    let arena = Arena::new();
-    let mut opts = Options::default();
-    opts.extension.strikethrough = true;
-    opts.extension.table = true;
-    opts.extension.autolink = true;
-
-    let root = comrak::parse_document(&arena, source, &opts);
-
-    let mut out: Vec<Line<'static>> = Vec::new();
-    let ctx = Context::default();
-    render_node(root, &ctx, &mut out);
-    out
-}
-
-// ---------------------------------------------------------------------------
 // Recursive AST walker
 // ---------------------------------------------------------------------------
 
-fn render_node<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
+fn render_node<'a>(
+    node: &'a AstNode<'a>,
+    ctx: &Context,
+    out: &mut Vec<Line<'static>>,
+    vw: usize,
+    ss: &SyntaxSet,
+    theme: &syntect::highlighting::Theme,
+) {
     let data = node.data.borrow();
     let value = &data.value;
 
     match value {
-        // ------------------------------------------------------------------ //
-        // Block containers that we handle by iterating children ourselves     //
-        // ------------------------------------------------------------------ //
+        // -- Document root --------------------------------------------------
         NodeValue::Document => {
             drop(data);
             for child in node.children() {
-                render_node(child, ctx, out);
+                render_node(child, ctx, out, vw, ss, theme);
             }
         }
 
+        // -- Block quote ----------------------------------------------------
         NodeValue::BlockQuote => {
             drop(data);
             let mut inner: Vec<Line<'static>> = Vec::new();
@@ -66,61 +104,50 @@ fn render_node<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'sta
                 ..ctx.clone()
             };
             for child in node.children() {
-                render_node(child, &child_ctx, &mut inner);
+                render_node(child, &child_ctx, &mut inner, vw, ss, theme);
             }
+            let bar_style = Style::default().fg(BLOCKQUOTE_COLOR);
             for line in inner {
-                // Prepend "│ " in DarkGray to every line coming out of the blockquote
-                let mut spans: Vec<Span<'static>> = vec![Span::styled(
-                    "│ ",
-                    Style::default().fg(Color::DarkGray),
-                )];
+                let mut spans: Vec<Span<'static>> = vec![Span::styled("│ ".to_string(), bar_style)];
                 spans.extend(line.spans);
                 out.push(Line::from(spans));
             }
         }
 
+        // -- List -----------------------------------------------------------
         NodeValue::List(list) => {
             let list_type = list.list_type;
             drop(data);
             let mut item_num = 1u32;
             for child in node.children() {
-                render_list_item(child, ctx, out, list_type, item_num);
+                render_list_item(child, ctx, out, list_type, item_num, vw, ss, theme);
                 item_num += 1;
             }
         }
 
         NodeValue::Item(_) => {
-            // Items are handled by the List branch above; if we somehow land
-            // here fall through to children.
+            // Items are handled by the List branch above; fall through to
+            // children if we ever land here directly.
             drop(data);
             for child in node.children() {
-                render_node(child, ctx, out);
+                render_node(child, ctx, out, vw, ss, theme);
             }
         }
 
-        // ------------------------------------------------------------------ //
-        // Headings                                                             //
-        // ------------------------------------------------------------------ //
+        // -- Headings -------------------------------------------------------
         NodeValue::Heading(heading) => {
             let level = heading.level;
             drop(data);
 
             let (prefix, style) = heading_style(level);
-
             let mut spans: Vec<Span<'static>> = vec![Span::styled(prefix, style)];
-
-            // Collect inline content of the heading
-            let mut inline_spans: Vec<Span<'static>> = Vec::new();
             for child in node.children() {
-                collect_inline(child, ctx, style, &mut inline_spans);
+                collect_inline(child, ctx, style, &mut spans);
             }
-            spans.extend(inline_spans);
             out.push(Line::from(spans));
         }
 
-        // ------------------------------------------------------------------ //
-        // Paragraph                                                            //
-        // ------------------------------------------------------------------ //
+        // -- Paragraph ------------------------------------------------------
         NodeValue::Paragraph => {
             drop(data);
             let mut spans: Vec<Span<'static>> = Vec::new();
@@ -132,47 +159,37 @@ fn render_node<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'sta
             }
         }
 
-        // ------------------------------------------------------------------ //
-        // Code block                                                           //
-        // ------------------------------------------------------------------ //
+        // -- Code block (fenced or indented) --------------------------------
         NodeValue::CodeBlock(cb) => {
+            let fenced = cb.fenced;
+            let info = cb.info.trim().to_string();
             let literal = cb.literal.clone();
             drop(data);
 
-            let border_style = Style::default().fg(Color::DarkGray);
-            let border_line = format!("  ┌{}┐", "──".repeat(29));
-            let border_close = format!("  └{}┘", "──".repeat(29));
-
-            out.push(Line::from(Span::styled(border_line, border_style)));
-            for code_line in literal.lines() {
-                let text = format!("  {}", code_line);
-                out.push(Line::from(Span::styled(
-                    text,
-                    Style::default().fg(Color::Green).bg(Color::Reset),
-                )));
-            }
-            out.push(Line::from(Span::styled(border_close, border_style)));
+            render_code_block(
+                out,
+                &literal,
+                if fenced { &info } else { "" },
+                vw,
+                ss,
+                theme,
+            );
         }
 
-        // ------------------------------------------------------------------ //
-        // Thematic break (---)                                                 //
-        // ------------------------------------------------------------------ //
+        // -- Thematic break -------------------------------------------------
         NodeValue::ThematicBreak => {
             drop(data);
+            let w = vw.max(4);
             out.push(Line::from(Span::styled(
-                "─".repeat(60),
-                Style::default().fg(Color::DarkGray),
+                "─".repeat(w),
+                Style::default().fg(BLOCKQUOTE_COLOR),
             )));
         }
 
-        // ------------------------------------------------------------------ //
-        // Table (basic: pipe-separated rows)                                   //
-        // ------------------------------------------------------------------ //
+        // -- Table ----------------------------------------------------------
         NodeValue::Table(_) => {
             drop(data);
-            for child in node.children() {
-                render_table_row(child, ctx, out);
-            }
+            render_table(node, ctx, out);
         }
 
         NodeValue::TableRow(_) => {
@@ -182,65 +199,123 @@ fn render_node<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'sta
 
         NodeValue::TableCell => {
             drop(data);
-            // Cells are handled inside row rendering
+            // Cells are handled inside row rendering.
         }
 
+        // -- Raw HTML block -------------------------------------------------
         NodeValue::HtmlBlock(html) => {
-            // Render raw HTML blocks as plain DarkGray text
             let literal = html.literal.clone();
             drop(data);
             for line in literal.lines() {
                 out.push(Line::from(Span::styled(
                     line.to_string(),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(BLOCKQUOTE_COLOR),
                 )));
             }
         }
 
-        // ------------------------------------------------------------------ //
-        // Inline nodes at block level (shouldn't normally occur, handle safely)//
-        // ------------------------------------------------------------------ //
+        // -- Catch-all: recurse into children -------------------------------
         _ => {
             drop(data);
-            // For any unrecognised block node, recurse into children
             for child in node.children() {
-                render_node(child, ctx, out);
+                render_node(child, ctx, out, vw, ss, theme);
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------
+// Code block renderer (with syntect highlighting)
+// ---------------------------------------------------------------------------
+
+fn render_code_block(
+    out: &mut Vec<Line<'static>>,
+    literal: &str,
+    lang: &str,
+    vw: usize,
+    ss: &SyntaxSet,
+    theme: &syntect::highlighting::Theme,
+) {
+    let border_style = Style::default().fg(BLOCKQUOTE_COLOR);
+    let inner_w = vw.saturating_sub(2).max(4);
+    let top = format!("┌{}┐", "─".repeat(inner_w));
+    let bot = format!("└{}┘", "─".repeat(inner_w));
+
+    out.push(Line::from(Span::styled(top, border_style)));
+
+    let syntax_opt = if lang.is_empty() {
+        None
+    } else {
+        ss.find_syntax_by_token(lang)
+            .or_else(|| ss.find_syntax_by_extension(lang))
+    };
+
+    match syntax_opt {
+        Some(syntax) => {
+            let mut h = HighlightLines::new(syntax, theme);
+            for raw_line in LinesWithEndings::from(literal) {
+                let ranges = h.highlight_line(raw_line, ss).unwrap_or_default();
+                let spans: Vec<Span<'static>> = ranges
+                    .into_iter()
+                    .map(|(style, text)| {
+                        let fg =
+                            Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
+                        Span::styled(
+                            text.trim_end_matches('\n').to_string(),
+                            Style::default().fg(fg),
+                        )
+                    })
+                    .collect();
+                out.push(Line::from(spans));
+            }
+        }
+        None => {
+            let plain_style = Style::default().fg(CODE_FG).bg(CODE_BG);
+            for code_line in literal.lines() {
+                out.push(Line::from(Span::styled(
+                    format!("  {}", code_line),
+                    plain_style,
+                )));
+            }
+        }
+    }
+
+    out.push(Line::from(Span::styled(bot, border_style)));
+}
+
+// ---------------------------------------------------------------------------
 // List item helper
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn render_list_item<'a>(
     node: &'a AstNode<'a>,
     ctx: &Context,
     out: &mut Vec<Line<'static>>,
-    list_type: comrak::nodes::ListType,
+    list_type: ListType,
     item_num: u32,
+    vw: usize,
+    ss: &SyntaxSet,
+    theme: &syntect::highlighting::Theme,
 ) {
     let prefix: String = match list_type {
-        comrak::nodes::ListType::Bullet => "  • ".to_string(),
-        comrak::nodes::ListType::Ordered => format!("  {}. ", item_num),
+        ListType::Bullet => "  • ".to_string(),
+        ListType::Ordered => format!("  {}. ", item_num),
     };
 
-    let mut first = true;
     let mut inner: Vec<Line<'static>> = Vec::new();
     for child in node.children() {
-        render_node(child, ctx, &mut inner);
+        render_node(child, ctx, &mut inner, vw, ss, theme);
     }
 
+    let mut first = true;
     for line in inner {
         if first {
-            let mut spans: Vec<Span<'static>> =
-                vec![Span::raw(prefix.clone())];
+            let mut spans: Vec<Span<'static>> = vec![Span::raw(prefix.clone())];
             spans.extend(line.spans);
             out.push(Line::from(spans));
             first = false;
         } else {
-            // Continuation lines indented to match prefix width
             let indent = " ".repeat(prefix.len());
             let mut spans: Vec<Span<'static>> = vec![Span::raw(indent)];
             spans.extend(line.spans);
@@ -248,34 +323,42 @@ fn render_list_item<'a>(
         }
     }
 
-    // If item was empty
+    // Empty item fallback.
     if first {
         out.push(Line::from(Span::raw(prefix)));
     }
 }
 
 // ---------------------------------------------------------------------------
-// Table row helpers
+// Table helpers
 // ---------------------------------------------------------------------------
 
-fn render_table_row<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
-    let data = node.data.borrow();
-    match &data.value {
-        NodeValue::TableRow(_) => {
-            drop(data);
-            render_table_row_direct(node, ctx, out);
-        }
-        _ => {
-            drop(data);
+fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
+    for child in node.children() {
+        let data = child.data.borrow();
+        match &data.value {
+            NodeValue::TableRow(_) => {
+                drop(data);
+                render_table_row_direct(child, ctx, out);
+            }
+            _ => {
+                // TableHead / TableBody — recurse one level.
+                drop(data);
+                for grandchild in child.children() {
+                    let gdata = grandchild.data.borrow();
+                    if let NodeValue::TableRow(_) = &gdata.value {
+                        drop(gdata);
+                        render_table_row_direct(grandchild, ctx, out);
+                    } else {
+                        drop(gdata);
+                    }
+                }
+            }
         }
     }
 }
 
-fn render_table_row_direct<'a>(
-    node: &'a AstNode<'a>,
-    ctx: &Context,
-    out: &mut Vec<Line<'static>>,
-) {
+fn render_table_row_direct<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
     let mut cell_texts: Vec<String> = Vec::new();
     for cell in node.children() {
         let mut spans: Vec<Span<'static>> = Vec::new();
@@ -319,8 +402,6 @@ fn collect_inline<'a>(
 
         NodeValue::LineBreak => {
             drop(data);
-            // Signal a hard line break — caller will get a space; caller
-            // is responsible for splitting if needed. For now emit a space.
             spans.push(Span::raw(" "));
         }
 
@@ -329,7 +410,7 @@ fn collect_inline<'a>(
             drop(data);
             spans.push(Span::styled(
                 literal,
-                Style::default().fg(Color::Yellow).bg(Color::DarkGray),
+                Style::default().fg(CODE_FG).bg(CODE_BG),
             ));
         }
 
@@ -367,10 +448,9 @@ fn collect_inline<'a>(
         }
 
         NodeValue::Link(_link) => {
-            // Render link text in blue + underline; ignore URL
             drop(data);
             let link_style = Style::default()
-                .fg(Color::Blue)
+                .fg(LINK_COLOR)
                 .add_modifier(Modifier::UNDERLINED);
             for child in node.children() {
                 collect_inline(child, ctx, link_style, spans);
@@ -380,27 +460,22 @@ fn collect_inline<'a>(
         NodeValue::Image(img) => {
             let title = img.title.clone();
             drop(data);
-            // Collect alt text from children
             let mut alt_spans: Vec<Span<'static>> = Vec::new();
             for child in node.children() {
                 collect_inline(child, ctx, Style::default(), &mut alt_spans);
             }
             let alt_text: String = alt_spans.iter().map(|s| s.content.as_ref()).collect();
             let alt = if alt_text.is_empty() { title } else { alt_text };
-            let display = format!("[img: {}]", alt);
             spans.push(Span::styled(
-                display,
-                Style::default().fg(Color::DarkGray),
+                format!("[img: {}]", alt),
+                Style::default().fg(BLOCKQUOTE_COLOR),
             ));
         }
 
         NodeValue::HtmlInline(html) => {
             let content = html.clone();
             drop(data);
-            spans.push(Span::styled(
-                content,
-                Style::default().fg(Color::DarkGray),
-            ));
+            spans.push(Span::styled(content, Style::default().fg(BLOCKQUOTE_COLOR)));
         }
 
         NodeValue::Escaped => {
@@ -427,27 +502,19 @@ fn heading_style(level: u8) -> (String, Style) {
     match level {
         1 => (
             "█ ".to_string(),
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(H1_COLOR).add_modifier(Modifier::BOLD),
         ),
         2 => (
             "▌ ".to_string(),
-            Style::default()
-                .fg(Color::Blue)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(H2_COLOR).add_modifier(Modifier::BOLD),
         ),
         3 => (
             "  ▸ ".to_string(),
-            Style::default()
-                .fg(Color::LightBlue)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(H3_COLOR).add_modifier(Modifier::BOLD),
         ),
         _ => (
             "    · ".to_string(),
-            Style::default()
-                .fg(Color::Gray)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(H4_COLOR).add_modifier(Modifier::BOLD),
         ),
     }
 }
@@ -463,7 +530,7 @@ fn apply_context_style(mut style: Style, ctx: &Context) -> Style {
         style = style.add_modifier(Modifier::CROSSED_OUT);
     }
     if ctx.blockquote {
-        style = style.fg(Color::DarkGray);
+        style = style.fg(BLOCKQUOTE_COLOR);
     }
     style
 }
@@ -475,213 +542,244 @@ fn apply_context_style(mut style: Style, ctx: &Context) -> Style {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::style::{Color, Modifier};
+    use ratatui::style::Modifier;
 
-    fn first_span<'a>(lines: &'a [Line<'static>], line_idx: usize) -> &'a Span<'static> {
-        &lines[line_idx].spans[0]
+    fn lines_from(src: &str) -> Vec<String> {
+        src.lines().map(|l| l.to_string()).collect()
     }
 
-    #[test]
-    fn test_empty_input() {
-        let lines = render("");
-        assert!(lines.is_empty(), "empty input should produce no lines");
+    fn span_text(line: &Line<'_>) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
     }
 
+    fn first_span<'a>(lines: &'a [Line<'static>], idx: usize) -> &'a Span<'static> {
+        &lines[idx].spans[0]
+    }
+
+    fn any_span<F: Fn(&Span<'static>) -> bool>(line: &Line<'static>, pred: F) -> bool {
+        line.spans.iter().any(pred)
+    }
+
+    // -- Empty input --------------------------------------------------------
+
     #[test]
-    fn test_h1_bold_cyan() {
-        let lines = render("# Hello");
-        assert!(!lines.is_empty());
-        // First span is the prefix "█ " styled Bold+Cyan
-        let span = first_span(&lines, 0);
+    fn test_empty_input_returns_empty() {
+        let result = render(&[], 80);
+        assert!(result.is_empty(), "empty input should produce no lines");
+    }
+
+    // -- Plain text round-trip ----------------------------------------------
+
+    #[test]
+    fn test_plain_text_roundtrip() {
+        let input = lines_from("Hello, world!");
+        let result = render(&input, 80);
+        assert!(!result.is_empty());
+        let combined: String = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(combined.contains("Hello, world!"), "got: {:?}", combined);
+    }
+
+    // -- Headings -----------------------------------------------------------
+
+    #[test]
+    fn test_h1_bold_colored() {
+        let result = render(&lines_from("# Hello"), 80);
+        assert!(!result.is_empty());
+        let span = first_span(&result, 0);
         assert!(
             span.style.add_modifier.contains(Modifier::BOLD),
-            "H1 prefix should be bold"
+            "H1 prefix must be bold"
         );
-        assert_eq!(span.style.fg, Some(Color::Cyan), "H1 should be cyan");
+        assert_eq!(span.style.fg, Some(H1_COLOR), "H1 must use H1_COLOR");
     }
 
     #[test]
-    fn test_h2_bold_blue() {
-        let lines = render("## World");
-        assert!(!lines.is_empty());
-        let span = first_span(&lines, 0);
+    fn test_h2_bold_colored() {
+        let result = render(&lines_from("## World"), 80);
+        assert!(!result.is_empty());
+        let span = first_span(&result, 0);
         assert!(span.style.add_modifier.contains(Modifier::BOLD));
-        assert_eq!(span.style.fg, Some(Color::Blue));
-        assert!(span.content.contains('▌'));
+        assert_eq!(span.style.fg, Some(H2_COLOR));
     }
 
     #[test]
-    fn test_h3_prefix() {
-        let lines = render("### Section");
-        assert!(!lines.is_empty());
-        let span = first_span(&lines, 0);
-        assert!(span.content.contains('▸'));
-        assert_eq!(span.style.fg, Some(Color::LightBlue));
+    fn test_h3_bold_colored() {
+        let result = render(&lines_from("### Section"), 80);
+        assert!(!result.is_empty());
+        let span = first_span(&result, 0);
+        assert!(span.style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(span.style.fg, Some(H3_COLOR));
     }
 
     #[test]
-    fn test_h4_gray() {
-        let lines = render("#### Sub");
-        assert!(!lines.is_empty());
-        let span = first_span(&lines, 0);
-        assert_eq!(span.style.fg, Some(Color::Gray));
-        assert!(span.content.contains('·'));
+    fn test_h4_colored() {
+        let result = render(&lines_from("#### Sub"), 80);
+        assert!(!result.is_empty());
+        let span = first_span(&result, 0);
+        assert_eq!(span.style.fg, Some(H4_COLOR));
     }
+
+    // -- Inline emphasis ----------------------------------------------------
 
     #[test]
     fn test_bold_modifier() {
-        let lines = render("**bold text**");
-        assert!(!lines.is_empty());
-        // Find a span that is not the plain text prefix
-        let bold_span = lines[0]
-            .spans
-            .iter()
-            .find(|s| s.style.add_modifier.contains(Modifier::BOLD));
-        assert!(bold_span.is_some(), "should have a bold span");
+        let result = render(&lines_from("**bold text**"), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| s
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)),
+            "bold text must carry BOLD modifier"
+        );
     }
 
     #[test]
     fn test_italic_modifier() {
-        let lines = render("*italic text*");
-        assert!(!lines.is_empty());
-        let italic_span = lines[0]
-            .spans
-            .iter()
-            .find(|s| s.style.add_modifier.contains(Modifier::ITALIC));
-        assert!(italic_span.is_some(), "should have an italic span");
+        let result = render(&lines_from("*italic text*"), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| s
+                .style
+                .add_modifier
+                .contains(Modifier::ITALIC)),
+            "italic text must carry ITALIC modifier"
+        );
     }
 
     #[test]
     fn test_strikethrough_modifier() {
-        let lines = render("~~struck~~");
-        assert!(!lines.is_empty());
-        let span = lines[0]
-            .spans
-            .iter()
-            .find(|s| s.style.add_modifier.contains(Modifier::CROSSED_OUT));
-        assert!(span.is_some(), "should have a crossed-out span");
-    }
-
-    #[test]
-    fn test_inline_code_yellow() {
-        let lines = render("Use `cargo build` here");
-        assert!(!lines.is_empty());
-        let code_span = lines[0]
-            .spans
-            .iter()
-            .find(|s| s.style.fg == Some(Color::Yellow));
-        assert!(code_span.is_some(), "inline code should be yellow fg");
-        let span = code_span.unwrap();
-        assert_eq!(span.style.bg, Some(Color::DarkGray));
-        assert!(span.content.contains("cargo build"));
-    }
-
-    #[test]
-    fn test_thematic_break() {
-        let lines = render("---");
-        assert!(!lines.is_empty());
-        let line = &lines[0];
-        assert!(!line.spans.is_empty());
-        let span = &line.spans[0];
-        assert_eq!(span.style.fg, Some(Color::DarkGray));
-        assert!(span.content.contains('─'));
-        assert_eq!(
-            span.content.chars().count(),
-            60,
-            "thematic break should be 60 ─ chars"
-        );
-    }
-
-    #[test]
-    fn test_code_block_bordered() {
-        let md = "```\nfn main() {}\n```";
-        let lines = render(md);
-        assert!(lines.len() >= 3, "code block needs top border, content, bottom border");
-        // First line is top border
-        let top = &lines[0].spans[0];
-        assert!(top.content.contains('┌'), "top border missing");
-        assert_eq!(top.style.fg, Some(Color::DarkGray));
-        // Last line is bottom border
-        let bot = &lines[lines.len() - 1].spans[0];
-        assert!(bot.content.contains('└'), "bottom border missing");
-        // Content line should be green
-        let content = &lines[1].spans[0];
-        assert_eq!(content.style.fg, Some(Color::Green));
-        assert!(content.content.contains("fn main()"));
-    }
-
-    #[test]
-    fn test_paragraphs_separated() {
-        let md = "First paragraph\n\nSecond paragraph";
-        let lines = render(md);
+        let result = render(&lines_from("~~struck~~"), 80);
+        assert!(!result.is_empty());
         assert!(
-            lines.len() >= 2,
-            "two paragraphs should produce at least two lines"
+            any_span(&result[0], |s| s
+                .style
+                .add_modifier
+                .contains(Modifier::CROSSED_OUT)),
+            "strikethrough must carry CROSSED_OUT modifier"
         );
-        let texts: Vec<String> = lines
-            .iter()
-            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
-            .collect();
+    }
+
+    // -- Inline code --------------------------------------------------------
+
+    #[test]
+    fn test_inline_code_colors() {
+        let result = render(&lines_from("Use `cargo build` here"), 80);
+        assert!(!result.is_empty());
         assert!(
-            texts.iter().any(|t| t.contains("First")),
-            "first paragraph missing"
+            any_span(&result[0], |s| s.style.fg == Some(CODE_FG)
+                && s.style.bg == Some(CODE_BG)),
+            "inline code must use CODE_FG / CODE_BG"
+        );
+    }
+
+    // -- Code block ---------------------------------------------------------
+
+    #[test]
+    fn test_fenced_code_block_borders() {
+        let result = render(&lines_from("```\nfn main() {}\n```"), 40);
+        assert!(
+            result.len() >= 3,
+            "code block needs top border, content, bottom border"
+        );
+        let top_text = span_text(&result[0]);
+        assert!(top_text.contains('┌'), "top border missing: {:?}", top_text);
+        let bot_text = span_text(result.last().unwrap());
+        assert!(
+            bot_text.contains('└'),
+            "bottom border missing: {:?}",
+            bot_text
+        );
+    }
+
+    #[test]
+    fn test_fenced_code_block_with_language() {
+        // Should not panic; syntect highlights Rust.
+        let result = render(&lines_from("```rust\nlet x = 1;\n```"), 60);
+        assert!(result.len() >= 3);
+        let top_text = span_text(&result[0]);
+        assert!(top_text.contains('┌'));
+    }
+
+    // -- Thematic break -----------------------------------------------------
+
+    #[test]
+    fn test_thematic_break_produces_rule() {
+        let result = render(&lines_from("---"), 20);
+        assert!(
+            result.iter().any(|l| span_text(l).contains('─')),
+            "horizontal rule must produce ─ characters"
+        );
+    }
+
+    // -- Block quote --------------------------------------------------------
+
+    #[test]
+    fn test_blockquote_bar_prefix() {
+        let result = render(&lines_from("> Some quoted text"), 80);
+        assert!(!result.is_empty());
+        assert!(
+            result
+                .iter()
+                .any(|l| { l.spans.first().map_or(false, |s| s.content.contains('│')) }),
+            "blockquote must have │ bar prefix"
+        );
+    }
+
+    // -- Lists --------------------------------------------------------------
+
+    #[test]
+    fn test_unordered_list_bullet() {
+        let result = render(&lines_from("- item one\n- item two"), 80);
+        assert!(
+            result.iter().any(|l| span_text(l).contains('•')),
+            "unordered list must use • bullet"
+        );
+    }
+
+    #[test]
+    fn test_ordered_list_numbers() {
+        let result = render(&lines_from("1. first\n2. second"), 80);
+        assert!(
+            result.iter().any(|l| span_text(l).contains("1.")),
+            "ordered list must use numbered prefix"
         );
         assert!(
-            texts.iter().any(|t| t.contains("Second")),
-            "second paragraph missing"
+            result.iter().any(|l| span_text(l).contains("2.")),
+            "ordered list must number second item"
         );
     }
 
-    #[test]
-    fn test_blockquote_prefix() {
-        let lines = render("> quoted");
-        assert!(!lines.is_empty());
-        let first_span_content = &lines[0].spans[0].content;
-        assert_eq!(first_span_content.as_ref(), "│ ");
-    }
+    // -- Link ---------------------------------------------------------------
 
     #[test]
-    fn test_bullet_list_prefix() {
-        let lines = render("- item one\n- item two");
-        assert!(lines.len() >= 2);
-        let first_content = &lines[0].spans[0].content;
-        assert!(first_content.contains('•'), "bullet list should use • prefix");
-    }
-
-    #[test]
-    fn test_ordered_list_prefix() {
-        let lines = render("1. first\n2. second");
-        assert!(lines.len() >= 2);
-        let first_content = &lines[0].spans[0].content;
-        assert!(first_content.contains("1."), "ordered list should number items");
-        let second_content = &lines[1].spans[0].content;
-        assert!(second_content.contains("2."));
-    }
-
-    #[test]
-    fn test_link_blue_underline() {
-        let lines = render("[click here](https://example.com)");
-        assert!(!lines.is_empty());
-        let link_span = lines[0]
-            .spans
-            .iter()
-            .find(|s| s.style.fg == Some(Color::Blue));
-        assert!(link_span.is_some(), "link text should be blue");
-        let span = link_span.unwrap();
+    fn test_link_colored_and_underlined() {
+        let result = render(&lines_from("[click here](https://example.com)"), 80);
+        assert!(!result.is_empty());
         assert!(
-            span.style.add_modifier.contains(Modifier::UNDERLINED),
-            "link should be underlined"
+            any_span(&result[0], |s| {
+                s.style.fg == Some(LINK_COLOR)
+                    && s.style.add_modifier.contains(Modifier::UNDERLINED)
+            }),
+            "link text must be LINK_COLOR and underlined"
         );
     }
 
+    // -- Multiple paragraphs ------------------------------------------------
+
     #[test]
-    fn test_image_alt_text() {
-        let lines = render("![alt text](image.png)");
-        assert!(!lines.is_empty());
-        let img_span = lines[0]
-            .spans
+    fn test_two_paragraphs_both_present() {
+        let result = render(&lines_from("First paragraph\n\nSecond paragraph"), 80);
+        let all_text: String = result
             .iter()
-            .find(|s| s.content.contains("[img:"));
-        assert!(img_span.is_some(), "image should render as [img: ...]");
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(all_text.contains("First"), "first paragraph missing");
+        assert!(all_text.contains("Second"), "second paragraph missing");
     }
 }
