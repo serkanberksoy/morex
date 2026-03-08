@@ -150,3 +150,5 @@ Commit: 00ed47b
 - Agent 4 should only run: `cargo build` (debug, fast) if binary missing, never --release
 - Do NOT run Agent 3 + Agent 4 in parallel if either needs to compile
 - MOREX_PERF_TESTS=1 tests still work with debug binary
+### [AGENT-1] STARTED 2026-03-09 — T-43: preserve table cell styles in markdown renderer
+| P3 | T-43 | OPEN | markdown.rs: preserve bold/italic/code styles in table cells (currently discarded) | Agent 2 |

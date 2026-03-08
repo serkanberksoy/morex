@@ -370,20 +370,24 @@ fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'st
 }
 
 fn render_table_row_direct<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
-    // TODO: cell styles (bold, italic, code) are currently discarded; collect_inline
-    //       spans should be emitted directly instead of collapsed to plain strings.
-    let mut cell_texts: Vec<String> = Vec::new();
+    let mut cell_spans: Vec<Vec<Span<'static>>> = Vec::new();
     for cell in node.children() {
         let mut spans: Vec<Span<'static>> = Vec::new();
         for child in cell.children() {
             collect_inline(child, ctx, Style::default(), out, &mut spans);
         }
-        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
-        cell_texts.push(text);
+        cell_spans.push(spans);
     }
-    if !cell_texts.is_empty() {
-        let row_text = format!("| {} |", cell_texts.join(" | "));
-        out.push(Line::raw(row_text));
+    if !cell_spans.is_empty() {
+        let mut row_spans: Vec<Span<'static>> = vec![Span::raw("| ")];
+        for (i, spans) in cell_spans.iter().enumerate() {
+            if i > 0 {
+                row_spans.push(Span::raw(" | "));
+            }
+            row_spans.extend(spans.iter().cloned());
+        }
+        row_spans.push(Span::raw(" |"));
+        out.push(Line::from(row_spans));
     }
 }
 
