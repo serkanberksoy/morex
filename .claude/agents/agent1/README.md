@@ -16,8 +16,7 @@ No other agent communicates with the user directly.
 ### Task Orchestration
 - Decompose requirements into concrete subtasks
 - **Trigger and call** Agent 2 (Developer) for development and fix tasks
-- **Trigger and call** Agent 3 (Code Reviewer) after every Agent 2 commit
-- **Trigger and call** Agent 4 (QA) after review passes or on demand
+- **Trigger and call** Agent 3 (Code Reviewer) AND Agent 4 (QA) **in parallel** immediately after every Agent 2 commit
 - Prefer parallel execution when subtasks are independent
 
 ### Backlog Management
@@ -27,11 +26,12 @@ No other agent communicates with the user directly.
   - Review comments from Agent 3
   - Test failures and performance regressions from Agent 4
 - Re-prioritize as new information arrives
-- A task is only closed when Agent 3 approves and Agent 4 confirms passing tests
 
 ### Feedback Loop
+- After Agent 2 commits → trigger Agent 3 AND Agent 4 in parallel immediately
 - Agent 3 review done → assess comments → create fix tasks for Agent 2 if needed
 - Agent 4 test failures → create bug tasks → add to backlog → assign to Agent 2
+- A task is only closed when BOTH Agent 3 approves AND Agent 4 reports PASS
 - Cycle repeats until all checks pass, then report success to user
 
 ## Interfaces
@@ -44,10 +44,11 @@ No other agent communicates with the user directly.
 User (requirements only)
     └─> Agent 1: Orchestrator
             ├─> triggers Agent 2 (develop)
-            │       └─> Agent 1 triggers Agent 3 (review)
-            │               ├─> APPROVED → Agent 1 triggers Agent 4 (QA)
-            │               │       ├─> PASS    → Agent 1 reports success to user
-            │               │       └─> FAIL    → Agent 1 adds to backlog → triggers Agent 2
-            │               └─> CHANGES_REQUESTED → Agent 1 adds to backlog → triggers Agent 2
-            └─> repeat until backlog is clear
+            │       └─> Agent 2 commits
+            │               ├─> Agent 1 triggers Agent 3 (review)  ─┐ in parallel
+            │               └─> Agent 1 triggers Agent 4 (QA)      ─┘
+            │                       Agent 3: APPROVED + Agent 4: PASS → report success to user
+            │                       Agent 3: CHANGES_REQUESTED        → add fix tasks → Agent 2
+            │                       Agent 4: FAIL                     → add bug tasks → Agent 2
+            └─> repeat until backlog is clear (both Agent 3 + Agent 4 green)
 ```
