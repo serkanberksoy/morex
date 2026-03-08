@@ -75,6 +75,7 @@ Commit: ee9bdcd
 | P4       | T-07 | DONE   | app.rs: show status msg when editor skipped for stdin buffer             | Agent 2  |
 | P5       | T-08 | DONE   | search.rs: gate test-only current() with #[cfg(test)] not allow(dead_code) | Agent 2  |
 | P5       | T-09 | DONE   | markdown.rs: remove dead cell_lines and alt_out Vec allocations          | Agent 2  |
+| P2       | T-10 | DONE   | markdown.rs: replace panicking theme index with safe fallback            | Agent 2  |
 
 ---
 
@@ -101,6 +102,11 @@ Commit: ee9bdcd
 - 53 tests pass, cargo fmt + clippy -D warnings clean
 Commit: abecd01
 
+### [AGENT-4] DONE 2026-03-08 — QA run after commits 04f9829 abecd01 → PASS
+- All 18 tests PASS
+- p50 startup: small 1.34ms, medium 4.10ms, large 27.27ms
+- Regressions: none
+
 ## Closed Tasks
 
 | ID   | Description                          | Closed     | Commit  |
@@ -109,3 +115,18 @@ Commit: abecd01
 | -    | Implement Markdown renderer          | 2026-03-08 | 22565a6 |
 | -    | Commit recovered source changes      | 2026-03-08 | 44c30c4 |
 | -    | Add Go QA test suite                 | 2026-03-08 | 5fec419 |
+
+### [AGENT-2] STARTED 2026-03-08 — T-10: fix theme panic in markdown.rs
+### [AGENT-2] DONE 2026-03-08 — T-10: fix theme panic in markdown.rs
+- Added `static THEME: OnceLock<Theme>` so fallback logic runs only once
+- Replaced `ts.themes["base16-ocean.dark"]` with safe `.get().or_else(|| ts.themes.values().next()).cloned().unwrap_or_default()`
+- Added `test_fenced_code_block_does_not_panic_with_theme` test
+- 54 tests pass, cargo fmt + clippy -D warnings clean
+Commit: 00ed47b
+
+### [AGENT-3] DONE 2026-03-08 — review commits 04f9829 abecd01 → APPROVED
+- 04f9829 (search.rs — `#[allow(dead_code)]` → `#[cfg(test)]` on `current()`): Change is correct. `current()` is only called in two test assertions (search.rs lines 254, 257); gating with `#[cfg(test)]` is strictly better than suppressing the lint — the symbol is invisible to non-test compilation, eliminating any risk of accidental production use. No API surface is lost.
+- abecd01 (markdown.rs — remove dead `cell_lines` and `alt_out` allocations): Both removals are safe. `cell_lines` in `render_table_row_direct` was allocated but never written to or read from; only `spans` fed the downstream `cell_texts` string. `alt_out` in the `NodeValue::Image` arm was likewise unused; only `alt_spans` contributed to `alt_text`. Passing the caller's `out` in place of the dead locals is semantically equivalent and avoids one heap allocation per table cell and per image node.
+- cargo clippy -- -D warnings: clean
+- cargo test: 53/53 passed, 0 failed
+- Status: APPROVED
