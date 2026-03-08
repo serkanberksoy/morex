@@ -15,7 +15,6 @@ crossterm = "0.28"
 clap = { version = "4", features = ["derive"] }
 regex = "1"
 comrak = "0.36"
-termimad = "0.30"
 syntect = "5"
 
 [profile.release]
