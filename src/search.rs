@@ -4,7 +4,7 @@ use std::ops::Range;
 pub struct SearchState {
     pattern: Option<Regex>,
     pub matches: Vec<usize>,
-    current: usize,
+    current: Option<usize>,
     pub origin: usize,
 }
 
@@ -13,7 +13,7 @@ impl SearchState {
         Self {
             pattern: None,
             matches: Vec::new(),
-            current: usize::MAX,
+            current: None,
             origin: 0,
         }
     }
@@ -22,7 +22,7 @@ impl SearchState {
         if pat.is_empty() {
             self.pattern = None;
             self.matches.clear();
-            self.current = usize::MAX;
+            self.current = None;
             return Ok(());
         }
 
@@ -33,7 +33,7 @@ impl SearchState {
             .filter_map(|(i, line)| if re.is_match(line) { Some(i) } else { None })
             .collect();
         self.pattern = Some(re);
-        self.current = usize::MAX;
+        self.current = None;
         Ok(())
     }
 
@@ -43,8 +43,11 @@ impl SearchState {
             return None;
         }
         let len = self.matches.len();
-        self.current = self.current.wrapping_add(1) % len;
-        Some(self.matches[self.current])
+        self.current = Some(match self.current {
+            None => 0,
+            Some(i) => (i + 1) % len,
+        });
+        self.current.map(|i| self.matches[i])
     }
 
     /// Returns the line index of the previous match, wrapping around.
@@ -53,18 +56,23 @@ impl SearchState {
             return None;
         }
         let len = self.matches.len();
-        self.current = if self.current == 0 || self.current == usize::MAX {
-            len - 1
-        } else {
-            self.current - 1
-        };
-        Some(self.matches[self.current])
+        self.current = Some(match self.current {
+            None => len - 1,
+            Some(i) => (i + len - 1) % len,
+        });
+        self.current.map(|i| self.matches[i])
     }
 
     /// Record the current top-line as origin before starting a new search.
     pub fn reset_origin(&mut self, line: usize) {
         self.origin = line;
-        self.current = usize::MAX;
+        self.current = None;
+    }
+
+    /// Returns the line index of the current match, if any.
+    #[allow(dead_code)]
+    pub fn current(&self) -> Option<usize> {
+        self.current.map(|i| self.matches[i])
     }
 
     /// Returns true if the given line index has at least one match.
@@ -154,7 +162,7 @@ mod tests {
         let mut state = SearchState::new();
         let lines = make_lines(&["aaa", "bbb", "aaa"]);
         state.set_pattern("aaa", &lines).unwrap();
-        // matches at [0, 2]; current starts at usize::MAX so first next() → index 0
+        // matches at [0, 2]; current starts at None so first next() → index 0
         assert_eq!(state.next(), Some(0));
         assert_eq!(state.next(), Some(2));
         assert_eq!(state.next(), Some(0)); // wraps
@@ -165,8 +173,8 @@ mod tests {
         let mut state = SearchState::new();
         let lines = make_lines(&["aaa", "bbb", "aaa"]);
         state.set_pattern("aaa", &lines).unwrap();
-        // current starts at usize::MAX; prev should go to last match
-        assert_eq!(state.prev(), Some(2)); // usize::MAX treated as "before start" → wraps to last
+        // current starts at None; prev should go to last match
+        assert_eq!(state.prev(), Some(2)); // None treated as "before start" → wraps to last
         assert_eq!(state.prev(), Some(0));
     }
 
@@ -233,5 +241,22 @@ mod tests {
         let mut state = SearchState::new();
         state.reset_origin(42);
         assert_eq!(state.origin, 42);
+    }
+
+    // T-04: verify reset_origin clears current match index
+    #[test]
+    fn test_reset_origin_clears_current() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["aaa", "bbb", "aaa"]);
+        state.set_pattern("aaa", &lines).unwrap();
+        // Advance to a match
+        assert_eq!(state.next(), Some(0));
+        assert_eq!(state.current(), Some(0));
+        // reset_origin should clear current back to None
+        state.reset_origin(5);
+        assert_eq!(state.current(), None);
+        assert_eq!(state.origin, 5);
+        // After reset, next() should start from the beginning again
+        assert_eq!(state.next(), Some(0));
     }
 }
