@@ -368,9 +368,8 @@ fn render_table_row_direct<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut V
     let mut cell_texts: Vec<String> = Vec::new();
     for cell in node.children() {
         let mut spans: Vec<Span<'static>> = Vec::new();
-        let mut cell_lines: Vec<Line<'static>> = Vec::new();
         for child in cell.children() {
-            collect_inline(child, ctx, Style::default(), &mut cell_lines, &mut spans);
+            collect_inline(child, ctx, Style::default(), out, &mut spans);
         }
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         cell_texts.push(text);
@@ -471,9 +470,8 @@ fn collect_inline<'a>(
             let title = img.title.clone();
             drop(data);
             let mut alt_spans: Vec<Span<'static>> = Vec::new();
-            let mut alt_out: Vec<Line<'static>> = Vec::new();
             for child in node.children() {
-                collect_inline(child, ctx, Style::default(), &mut alt_out, &mut alt_spans);
+                collect_inline(child, ctx, Style::default(), out, &mut alt_spans);
             }
             let alt_text: String = alt_spans.iter().map(|s| s.content.as_ref()).collect();
             let alt = if alt_text.is_empty() { title } else { alt_text };
