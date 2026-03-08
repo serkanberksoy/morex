@@ -1,0 +1,86 @@
+# morex WORKLOG
+
+This file is the canonical cross-session state store.
+Every agent MUST append a log entry when they start and finish work.
+Agent 1 (Orchestrator) reads this file at the start of every session to resume.
+
+---
+
+## Log format
+
+```
+### [AGENT-N] [STATUS] YYYY-MM-DD — short description
+- detail 1
+- detail 2
+Commit: <hash> (if applicable)
+```
+
+Status values: STARTED | DONE | FAILED | BLOCKED
+
+---
+
+## Sessions
+
+### [AGENT-1] DONE 2026-03-08 — project recovery after token limit
+- Identified all uncommitted work from prior interrupted session
+- Agent 2 had complete but uncommitted changes in src/app.rs, src/markdown.rs, src/search.rs
+- Agent 4 had complete but uncommitted qa/ directory
+- Orchestrated recovery: Agent 2 committed → Agent 3 review + Agent 4 QA in parallel
+
+### [AGENT-2] DONE 2026-03-08 — commit recovered source changes (commit 44c30c4)
+- src/search.rs: fixed next/prev search navigation (usize::MAX sentinel), reset on reset_origin
+- src/markdown.rs: rewrote renderer with viewport width + syntect syntax highlighting + expanded tests
+- src/app.rs: viewport width into render, expanded '=' key, fixed open_in_editor/run_shell screen handling
+Commit: 44c30c4
+
+### [AGENT-4] DONE 2026-03-08 — commit Go QA test suite (commit 5fec419)
+- qa/: full black-box Go test suite (cli_test.go, pipe_test.go, perf_test.go, harness/)
+- All 18 tests PASS
+- Performance: p50 1.34ms (100-line), 4.10ms (10k-line), 27.27ms (100k-line) — all within limits
+Commit: 5fec419
+
+### [AGENT-4] DONE 2026-03-08 — commit agent README updates (commit ee9bdcd)
+- .claude/agents/agent1/README.md: updated orchestration workflow (parallel Agent 3+4)
+- .claude/agents/agent4/README.md: expanded QA tooling docs
+Commit: ee9bdcd
+
+### [AGENT-2] STARTED 2026-03-08 — T-01 through T-07: implement all backlog tasks
+### [AGENT-2] DONE 2026-03-08 — T-01 through T-07: all backlog tasks implemented
+- T-01: markdown.rs OnceLock statics for SyntaxSet/ThemeSet (commit 1b8c567)
+- T-02: app.rs '=' key deduplication via status_normal() (commit d3e4978)
+- T-03: search.rs Option<usize> replacing usize::MAX sentinel (commit 63701b8)
+- T-04: search.rs test_reset_origin_clears_current (commit 63701b8)
+- T-05: markdown.rs LineBreak flushes spans into new Line (commit 1b8c567)
+- T-06: markdown.rs TODO comment for table cell style preservation (commit 1b8c567)
+- T-07: app.rs stdin buffer status message in launch_editor (commit d3e4978)
+- 53 tests pass, cargo fmt + clippy -D warnings clean
+
+### [AGENT-3] DONE 2026-03-08 — review commit 44c30c4 → APPROVED (with follow-ups)
+- 52 unit tests pass, clippy clean at -D warnings
+- Status: APPROVED
+- Follow-up items created (see backlog below)
+
+---
+
+## Active Backlog
+
+| Priority | ID   | Status | Description                                                             | Assigned |
+|----------|------|--------|-------------------------------------------------------------------------|----------|
+| P1       | T-01 | DONE   | markdown.rs: lazy-init SyntaxSet/ThemeSet via OnceLock (perf)           | Agent 2  |
+| P2       | T-02 | DONE   | app.rs: '=' key handler should call status_normal() not duplicate it     | Agent 2  |
+| P3       | T-03 | DONE   | search.rs: replace usize::MAX sentinel with Option<usize>               | Agent 2  |
+| P3       | T-04 | DONE   | search.rs: add test verifying reset_origin also resets current          | Agent 2  |
+| P4       | T-05 | DONE   | markdown.rs: LineBreak should emit new Line, not space                  | Agent 2  |
+| P4       | T-06 | DONE   | markdown.rs: add TODO comment about table cell styles being discarded    | Agent 2  |
+| P4       | T-07 | DONE   | app.rs: show status msg when editor skipped for stdin buffer             | Agent 2  |
+
+---
+
+## Closed Tasks
+
+| ID   | Description                          | Closed     | Commit  |
+|------|--------------------------------------|------------|---------|
+| -    | Implement core pager foundation      | 2026-03-08 | 095bf7d |
+| -    | Implement Markdown renderer          | 2026-03-08 | 22565a6 |
+| -    | Commit recovered source changes      | 2026-03-08 | 44c30c4 |
+| -    | Add Go QA test suite                 | 2026-03-08 | 5fec419 |
