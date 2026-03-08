@@ -73,8 +73,33 @@ Commit: ee9bdcd
 | P4       | T-05 | DONE   | markdown.rs: LineBreak should emit new Line, not space                  | Agent 2  |
 | P4       | T-06 | DONE   | markdown.rs: add TODO comment about table cell styles being discarded    | Agent 2  |
 | P4       | T-07 | DONE   | app.rs: show status msg when editor skipped for stdin buffer             | Agent 2  |
+| P5       | T-08 | DONE   | search.rs: gate test-only current() with #[cfg(test)] not allow(dead_code) | Agent 2  |
+| P5       | T-09 | DONE   | markdown.rs: remove dead cell_lines and alt_out Vec allocations          | Agent 2  |
 
 ---
+
+### [AGENT-4] DONE 2026-03-08 — QA run after commits 1b8c567 d3e4978 63701b8 → PASS
+- All 18 tests PASS (0 failures)
+- p50 startup: small 1.34ms (baseline 1.34ms, +0%), medium 4.10ms (baseline 4.10ms, +0%), large 27.27ms (baseline 27.27ms, +0%)
+- BenchmarkStartup: 2396 ops at 1,453,426 ns/op (~1.45ms/op, 24 threads, AMD Ryzen 9 5900X)
+- No regressions detected; all perf numbers within baseline bounds
+
+---
+
+### [AGENT-3] DONE 2026-03-08 — review commits 1b8c567 d3e4978 63701b8 → APPROVED
+- cargo clippy -- -D warnings: CLEAN (0 warnings, 0 errors)
+- cargo test: 53/53 PASS
+- 1b8c567 (OnceLock + LineBreak + TODO): OnceLock init is sound — `get_or_init` guarantees exactly-once init and is Send+Sync safe; LineBreak now correctly flushes spans into a new Line via `mem::take`; two dead buffers (`cell_lines`, `alt_out`) allocated but never used — minor inefficiency but not a bug
+- d3e4978 ('=' dedup + stdin guard): deduplication via `status_normal()` is correct and eliminates ~20 lines of copy-paste; stdin guard in `launch_editor` now surfaces a user-visible message instead of silently returning
+- 63701b8 (Option<usize> refactor): sentinel replacement is correct; `prev` formula `(i + len - 1) % len` is off-by-one-safe; `next` always assigns `Some(...)` so trailing `.map()` is redundant but harmless; new T-04 test covers reset_origin path and first-next-after-reset behavior
+- Minor issues: `ts.themes["base16-ocean.dark"]` index panics if theme is absent (pre-existing, not introduced here); `#[allow(dead_code)]` on `current()` indicates public API not yet wired to UI
+- Status: APPROVED
+
+### [AGENT-2] DONE 2026-03-08 — T-08/T-09: minor cleanup
+- T-08: search.rs — replaced `#[allow(dead_code)]` with `#[cfg(test)]` on `current()` accessor (commit 04f9829)
+- T-09: markdown.rs — removed dead `cell_lines` Vec in table cell path and dead `alt_out` Vec in Image arm (commit abecd01)
+- 53 tests pass, cargo fmt + clippy -D warnings clean
+Commit: abecd01
 
 ## Closed Tasks
 
