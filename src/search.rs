@@ -70,7 +70,7 @@ impl SearchState {
     }
 
     /// Returns the line index of the current match, if any.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn current(&self) -> Option<usize> {
         self.current.map(|i| self.matches[i])
     }
