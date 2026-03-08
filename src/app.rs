@@ -358,29 +358,7 @@ impl App {
             // Show position info
             KeyCode::Char('=') => {
                 self.get_count();
-                let name = self.current_buffer().name();
-                let total = self.total_lines();
-                let current_line = self.top_line + 1;
-                let pct = if total == 0 {
-                    100u64
-                } else {
-                    let bottom = (self.top_line + self.viewport_height).min(total);
-                    ((bottom as u64) * 100 / total as u64).min(100)
-                };
-                let msg = if self.buffers.len() > 1 {
-                    format!(
-                        "[{}/{}] {}  Line {}/{}  ({}%)",
-                        self.file_idx + 1,
-                        self.buffers.len(),
-                        name,
-                        current_line,
-                        total,
-                        pct,
-                    )
-                } else {
-                    format!("{}  Line {}/{}  ({}%)", name, current_line, total, pct)
-                };
-                self.status_msg = Some(msg);
+                self.status_msg = Some(self.status_normal());
             }
 
             // Help
@@ -552,7 +530,10 @@ impl App {
 
         let file = match &self.current_buffer().source {
             crate::buffer::Source::File(p) => p.display().to_string(),
-            crate::buffer::Source::Stdin => return,
+            crate::buffer::Source::Stdin => {
+                self.status_msg = Some("Cannot edit stdin buffer".to_string());
+                return;
+            }
         };
 
         let line_arg = format!("+{}", self.top_line + 1);
