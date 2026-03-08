@@ -52,9 +52,22 @@ func runTimed(binPath, filePath string, timeout time.Duration) time.Duration {
 	return time.Since(start)
 }
 
+// skipUnlessPerfEnabled skips the calling test unless MOREX_PERF_TESTS=1 is set.
+// These tests spawn multiple morex subprocesses with long timeouts and are too
+// heavy for normal development iteration. Run them in CI or on demand:
+//
+//	MOREX_PERF_TESTS=1 go test ./... -v -timeout 120s
+func skipUnlessPerfEnabled(t *testing.T) {
+	t.Helper()
+	if os.Getenv("MOREX_PERF_TESTS") != "1" {
+		t.Skip("skipped: set MOREX_PERF_TESTS=1 to run performance tests")
+	}
+}
+
 // TestStartupTime_SmallFile asserts that morex starts and exits in < 100 ms (p50)
 // when given a 100-line file.
 func TestStartupTime_SmallFile(t *testing.T) {
+	skipUnlessPerfEnabled(t)
 	m := harness.New(t)
 	content := generateLines(100)
 
@@ -78,6 +91,7 @@ func TestStartupTime_SmallFile(t *testing.T) {
 // TestStartupTime_MediumFile asserts that morex starts and exits in < 500 ms (p50)
 // when given a 10 000-line file.
 func TestStartupTime_MediumFile(t *testing.T) {
+	skipUnlessPerfEnabled(t)
 	m := harness.New(t)
 	content := generateLines(10000)
 
@@ -101,6 +115,7 @@ func TestStartupTime_MediumFile(t *testing.T) {
 // TestStartupTime_LargeFile asserts that morex starts and exits in < 2000 ms (p50)
 // when given a 100 000-line file.
 func TestStartupTime_LargeFile(t *testing.T) {
+	skipUnlessPerfEnabled(t)
 	m := harness.New(t)
 	m.Timeout = 5 * time.Second
 	content := generateLines(100000)

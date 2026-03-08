@@ -7,6 +7,7 @@ package qa
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,9 @@ func TestPipeSmall(t *testing.T) {
 // TestPipeLarge verifies that piping 10 000 lines completes within 5 seconds
 // and does not cause a panic.
 func TestPipeLarge(t *testing.T) {
+	if os.Getenv("MOREX_PERF_TESTS") != "1" {
+		t.Skip("skipped: set MOREX_PERF_TESTS=1 to run large pipe test")
+	}
 	m := harness.New(t)
 	m.Timeout = 5 * time.Second
 
