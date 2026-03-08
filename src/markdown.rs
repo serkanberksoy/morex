@@ -7,10 +7,14 @@ use comrak::nodes::{AstNode, ListType, NodeValue};
 use comrak::{Arena, Options};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::sync::OnceLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
+
+static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
+static THEME_SET: OnceLock<ThemeSet> = OnceLock::new();
 
 // ---------------------------------------------------------------------------
 // Accent colours (shared between renderer and tests)
@@ -48,14 +52,14 @@ pub fn render(lines: &[String], viewport_width: usize) -> Vec<Line<'static>> {
 
     let root = comrak::parse_document(&arena, &src, &opts);
 
-    // Syntect resources — load once per render call (data is embedded).
-    let ss = SyntaxSet::load_defaults_newlines();
-    let ts = ThemeSet::load_defaults();
+    // Syntect resources — loaded once via OnceLock (data is embedded).
+    let ss = SYNTAX_SET.get_or_init(SyntaxSet::load_defaults_newlines);
+    let ts = THEME_SET.get_or_init(ThemeSet::load_defaults);
     let theme = ts.themes["base16-ocean.dark"].clone();
 
     let mut out: Vec<Line<'static>> = Vec::new();
     let ctx = Context::default();
-    render_node(root, &ctx, &mut out, viewport_width, &ss, &theme);
+    render_node(root, &ctx, &mut out, viewport_width, ss, &theme);
     out
 }
 
@@ -142,7 +146,7 @@ fn render_node<'a>(
             let (prefix, style) = heading_style(level);
             let mut spans: Vec<Span<'static>> = vec![Span::styled(prefix, style)];
             for child in node.children() {
-                collect_inline(child, ctx, style, &mut spans);
+                collect_inline(child, ctx, style, out, &mut spans);
             }
             out.push(Line::from(spans));
         }
@@ -152,7 +156,7 @@ fn render_node<'a>(
             drop(data);
             let mut spans: Vec<Span<'static>> = Vec::new();
             for child in node.children() {
-                collect_inline(child, ctx, Style::default(), &mut spans);
+                collect_inline(child, ctx, Style::default(), out, &mut spans);
             }
             if !spans.is_empty() {
                 out.push(Line::from(spans));
@@ -359,11 +363,14 @@ fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'st
 }
 
 fn render_table_row_direct<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
+    // TODO: cell styles (bold, italic, code) are currently discarded; collect_inline
+    //       spans should be emitted directly instead of collapsed to plain strings.
     let mut cell_texts: Vec<String> = Vec::new();
     for cell in node.children() {
         let mut spans: Vec<Span<'static>> = Vec::new();
+        let mut cell_lines: Vec<Line<'static>> = Vec::new();
         for child in cell.children() {
-            collect_inline(child, ctx, Style::default(), &mut spans);
+            collect_inline(child, ctx, Style::default(), &mut cell_lines, &mut spans);
         }
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         cell_texts.push(text);
@@ -382,6 +389,7 @@ fn collect_inline<'a>(
     node: &'a AstNode<'a>,
     ctx: &Context,
     base_style: Style,
+    out: &mut Vec<Line<'static>>,
     spans: &mut Vec<Span<'static>>,
 ) {
     let data = node.data.borrow();
@@ -402,7 +410,9 @@ fn collect_inline<'a>(
 
         NodeValue::LineBreak => {
             drop(data);
-            spans.push(Span::raw(" "));
+            // Flush current spans as a completed line and start fresh.
+            let finished = std::mem::take(spans);
+            out.push(Line::from(finished));
         }
 
         NodeValue::Code(code) => {
@@ -421,7 +431,7 @@ fn collect_inline<'a>(
                 ..ctx.clone()
             };
             for child in node.children() {
-                collect_inline(child, &child_ctx, base_style, spans);
+                collect_inline(child, &child_ctx, base_style, out, spans);
             }
         }
 
@@ -432,7 +442,7 @@ fn collect_inline<'a>(
                 ..ctx.clone()
             };
             for child in node.children() {
-                collect_inline(child, &child_ctx, base_style, spans);
+                collect_inline(child, &child_ctx, base_style, out, spans);
             }
         }
 
@@ -443,7 +453,7 @@ fn collect_inline<'a>(
                 ..ctx.clone()
             };
             for child in node.children() {
-                collect_inline(child, &child_ctx, base_style, spans);
+                collect_inline(child, &child_ctx, base_style, out, spans);
             }
         }
 
@@ -453,7 +463,7 @@ fn collect_inline<'a>(
                 .fg(LINK_COLOR)
                 .add_modifier(Modifier::UNDERLINED);
             for child in node.children() {
-                collect_inline(child, ctx, link_style, spans);
+                collect_inline(child, ctx, link_style, out, spans);
             }
         }
 
@@ -461,8 +471,9 @@ fn collect_inline<'a>(
             let title = img.title.clone();
             drop(data);
             let mut alt_spans: Vec<Span<'static>> = Vec::new();
+            let mut alt_out: Vec<Line<'static>> = Vec::new();
             for child in node.children() {
-                collect_inline(child, ctx, Style::default(), &mut alt_spans);
+                collect_inline(child, ctx, Style::default(), &mut alt_out, &mut alt_spans);
             }
             let alt_text: String = alt_spans.iter().map(|s| s.content.as_ref()).collect();
             let alt = if alt_text.is_empty() { title } else { alt_text };
@@ -481,14 +492,14 @@ fn collect_inline<'a>(
         NodeValue::Escaped => {
             drop(data);
             for child in node.children() {
-                collect_inline(child, ctx, base_style, spans);
+                collect_inline(child, ctx, base_style, out, spans);
             }
         }
 
         _ => {
             drop(data);
             for child in node.children() {
-                collect_inline(child, ctx, base_style, spans);
+                collect_inline(child, ctx, base_style, out, spans);
             }
         }
     }
