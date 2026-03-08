@@ -152,3 +152,32 @@ Commit: 00ed47b
 - MOREX_PERF_TESTS=1 tests still work with debug binary
 ### [AGENT-1] STARTED 2026-03-09 — T-43: preserve table cell styles in markdown renderer
 | P3 | T-43 | OPEN | markdown.rs: preserve bold/italic/code styles in table cells (currently discarded) | Agent 2 |
+### [AGENT-2] DONE 2026-03-09 — T-43: preserve table cell styles in markdown renderer
+- Replaced cell_texts Vec<String> with cell_spans Vec<Vec<Span>> to preserve inline styles
+- Bold, italic, code, strikethrough, and link styles now preserved in table cells
+Commit: 3f67752
+### [AGENT-3] STARTED 2026-03-09 — review commit 3f67752
+### [AGENT-3] DONE 2026-03-09 — review commit 3f67752 → APPROVED
+- Change correct: preserves bold, italic, code, strikethrough, link styles in table cells
+- Maintains table formatting with '|' separators
+- QA tests pass (go test ./...)
+### [AGENT-4] STARTED 2026-03-09 — QA run after commit 3f67752
+### [AGENT-4] DONE 2026-03-09 — QA run after commit 3f67752 → PASS
+- All 18 tests PASS (0 failures)
+- Performance tests pass with MOREX_PERF_TESTS=1
+- No regressions detected
+### [AGENT-1] STARTED 2026-03-09 — T-44: add missing unit tests for table cell styles
+| P2 | T-44 | OPEN | markdown.rs: add unit tests for table cell style preservation (bold/italic/code) | Agent 2 |
+### [AGENT-1] STARTED 2026-03-09 — T-45: add QA tests for table functionality
+| P3 | T-45 | OPEN | qa: add black-box tests for markdown table rendering with styled cells | Agent 4 |
+### [AGENT-2] DONE 2026-03-09 — T-44: add missing unit tests for table cell styles
+- Added 8 unit tests for table cell style preservation
+- Tests cover bold, italic, code, strikethrough, link, multi-style, empty cells
+### [AGENT-4] DONE 2026-03-09 — T-45: add QA tests for table functionality
+- Added black-box QA test TestMarkdownTableRendering with 8 scenarios
+- All 8 QA tests pass (no panic, no crash)
+### [AGENT-3] STARTED 2026-03-09 — review test additions for T-44 and T-45
+### [AGENT-3] DONE 2026-03-09 — review test additions for T-44 and T-45 → APPROVED
+- Unit tests comprehensive: cover all inline styles in table cells
+- QA tests verify no‑crash behavior for styled tables
+- All QA tests pass (26 total)

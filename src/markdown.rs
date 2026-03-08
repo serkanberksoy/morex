@@ -823,4 +823,101 @@ mod tests {
         assert!(all_text.contains("First"), "first paragraph missing");
         assert!(all_text.contains("Second"), "second paragraph missing");
     }
+
+    // -- Table cell styles --------------------------------------------------
+
+    #[test]
+    fn test_table_cell_bold_preserved() {
+        let src = "| **bold** | normal |";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| s.style.add_modifier.contains(Modifier::BOLD)),
+            "bold style must be preserved in table cell"
+        );
+        // Ensure table formatting is present
+        let text = span_text(&result[0]);
+        assert!(text.contains('|'), "table formatting missing");
+    }
+
+    #[test]
+    fn test_table_cell_italic_preserved() {
+        let src = "| *italic* | plain |";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| s.style.add_modifier.contains(Modifier::ITALIC)),
+            "italic style must be preserved in table cell"
+        );
+    }
+
+    #[test]
+    fn test_table_cell_code_preserved() {
+        let src = "| `code` | text |";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| s.style.fg == Some(CODE_FG) && s.style.bg == Some(CODE_BG)),
+            "code style must be preserved in table cell"
+        );
+    }
+
+    #[test]
+    fn test_table_cell_strikethrough_preserved() {
+        let src = "| ~~struck~~ | normal |";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| s.style.add_modifier.contains(Modifier::CROSSED_OUT)),
+            "strikethrough style must be preserved in table cell"
+        );
+    }
+
+    #[test]
+    fn test_table_cell_link_preserved() {
+        let src = "| [link](http://example.com) | text |";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| {
+                s.style.fg == Some(LINK_COLOR)
+                    && s.style.add_modifier.contains(Modifier::UNDERLINED)
+            }),
+            "link style must be preserved in table cell"
+        );
+    }
+
+    #[test]
+    fn test_table_multiple_cells_with_styles() {
+        let src = "| **bold** | *italic* | `code` |";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty());
+        let line = &result[0];
+        let mut bold_found = false;
+        let mut italic_found = false;
+        let mut code_found = false;
+        for span in &line.spans {
+            if span.style.add_modifier.contains(Modifier::BOLD) {
+                bold_found = true;
+            }
+            if span.style.add_modifier.contains(Modifier::ITALIC) {
+                italic_found = true;
+            }
+            if span.style.fg == Some(CODE_FG) && span.style.bg == Some(CODE_BG) {
+                code_found = true;
+            }
+        }
+        assert!(bold_found, "bold style missing in multi-cell table");
+        assert!(italic_found, "italic style missing in multi-cell table");
+        assert!(code_found, "code style missing in multi-cell table");
+    }
+
+    #[test]
+    fn test_table_empty_cells() {
+        let src = "| | empty |";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty());
+        let text = span_text(&result[0]);
+        assert!(text.contains("|"), "table formatting missing for empty cells");
+    }
 }
