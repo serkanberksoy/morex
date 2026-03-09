@@ -298,12 +298,18 @@ impl App {
         // Clear one-shot status messages on any non-digit key
         self.status_msg = None;
 
-        match key.code {
-            // Quit
-            KeyCode::Char('q') | KeyCode::Char('Q') => {
-                self.quit = true;
-            }
+        if self.handle_scroll_key(key) {
+            return;
+        }
+        if self.handle_search_shortcuts(key) {
+            return;
+        }
+        self.handle_misc_key(key);
+    }
 
+    /// Handle scrolling and navigation keys. Returns true if the key was consumed.
+    fn handle_scroll_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
             // Scroll down one page
             KeyCode::Char(' ') | KeyCode::Char('z') => {
                 let count = self.get_count();
@@ -340,13 +346,7 @@ impl App {
                 self.scroll_up(n);
             }
 
-            // Ctrl-B: scroll up one page
-            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.last_cmd = LastCmd::HalfUp;
-                self.scroll_half_up();
-            }
-
-            // Half page up
+            // Ctrl-U or u: half page up
             KeyCode::Char('u') => {
                 self.last_cmd = LastCmd::HalfUp;
                 self.scroll_half_up();
@@ -375,6 +375,54 @@ impl App {
                 self.pending_count = String::new();
                 let target = self.max_top();
                 self.jump_to_line(target);
+            }
+
+            _ => return false,
+        }
+        true
+    }
+
+    /// Handle search-related keys in normal mode. Returns true if the key was consumed.
+    fn handle_search_shortcuts(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            // Enter search mode
+            KeyCode::Char('/') => {
+                self.pending_count = String::new();
+                self.search_input.clear();
+                self.mode = Mode::Search;
+            }
+
+            // Search next
+            KeyCode::Char('n') => {
+                let count = self.get_count();
+                self.last_cmd = LastCmd::SearchNext(count);
+                self.search_next(count);
+            }
+
+            // Search prev
+            KeyCode::Char('N') => {
+                let count = self.get_count();
+                self.last_cmd = LastCmd::SearchPrev(count);
+                self.search_prev(count);
+            }
+
+            // Jump to search origin
+            KeyCode::Char('\'') => {
+                self.pending_count = String::new();
+                self.jump_to_search_origin();
+            }
+
+            _ => return false,
+        }
+        true
+    }
+
+    /// Handle miscellaneous keys (quit, help, repeat, editor, etc.).
+    fn handle_misc_key(&mut self, key: KeyEvent) {
+        match key.code {
+            // Quit
+            KeyCode::Char('q') | KeyCode::Char('Q') => {
+                self.quit = true;
             }
 
             // Show position info
@@ -408,33 +456,6 @@ impl App {
                     LastCmd::SearchNext(n) => self.search_next(n),
                     LastCmd::SearchPrev(n) => self.search_prev(n),
                 }
-            }
-
-            // Jump to search origin
-            KeyCode::Char('\'') => {
-                self.pending_count = String::new();
-                self.jump_to_search_origin();
-            }
-
-            // Enter search mode
-            KeyCode::Char('/') => {
-                self.pending_count = String::new();
-                self.search_input.clear();
-                self.mode = Mode::Search;
-            }
-
-            // Search next
-            KeyCode::Char('n') => {
-                let count = self.get_count();
-                self.last_cmd = LastCmd::SearchNext(count);
-                self.search_next(count);
-            }
-
-            // Search prev
-            KeyCode::Char('N') => {
-                let count = self.get_count();
-                self.last_cmd = LastCmd::SearchPrev(count);
-                self.search_prev(count);
             }
 
             // Enter command mode
@@ -840,7 +861,9 @@ mod tests {
         let msg = app.status_msg.as_deref().unwrap_or("");
         let msg_lower = msg.to_lowercase();
         assert!(
-            msg_lower.contains("regex") || msg_lower.contains("invalid") || msg_lower.contains("error"),
+            msg_lower.contains("regex")
+                || msg_lower.contains("invalid")
+                || msg_lower.contains("error"),
             "expected regex error message, got: {:?}",
             msg
         );
