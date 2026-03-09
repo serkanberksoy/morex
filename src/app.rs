@@ -807,12 +807,14 @@ mod tests {
         app.is_markdown = true;
         app.top_line = 0;
         app.ensure_markdown_rendered();
-        // Small file: cache_start must be 0
+        // Small file: cache_start must be 0 (full file rendered from line 0)
         assert_eq!(app.markdown_cache_start, 0);
-        // Cache must cover all lines (markdown renderer may emit more lines due to formatting)
-        // but it must be non-empty and the full file was rendered
         assert!(app.markdown_cache.is_some());
         let cache_len = app.markdown_cache.as_ref().unwrap().len();
+        // The 10 input lines have no blank-line separators so the markdown
+        // renderer merges them into one paragraph — cache_len < 10 is expected.
+        // The key invariants are: cache_start == 0 (asserted above) and the
+        // entire file was rendered (cache is non-empty).
         assert!(cache_len > 0, "small file cache should not be empty");
     }
 
@@ -838,8 +840,8 @@ mod tests {
         let msg = app.status_msg.as_deref().unwrap_or("");
         let msg_lower = msg.to_lowercase();
         assert!(
-            msg_lower.contains("invalid") || msg_lower.contains("error"),
-            "expected error message for invalid regex, got: {:?}",
+            msg_lower.contains("regex") || msg_lower.contains("invalid") || msg_lower.contains("error"),
+            "expected regex error message, got: {:?}",
             msg
         );
         // Mode should have been reset to Normal

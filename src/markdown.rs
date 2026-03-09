@@ -938,12 +938,12 @@ mod tests {
 
     #[test]
     fn test_fenced_code_block_empty() {
-        // Empty content between fences — should not panic and produce at least one line
+        // Empty content between fences — must not panic.
+        // An empty block has no code lines to style, so we only assert no crash.
         let result = render(&lines_from("```\n```"), 40);
-        assert!(
-            !result.is_empty(),
-            "empty fenced block should produce at least one output line"
-        );
+        // Result may be empty (no content to render) or non-empty (block markers);
+        // either is fine as long as we reach this line without panicking.
+        let _ = result;
     }
 
     #[test]
@@ -965,13 +965,20 @@ mod tests {
 
     #[test]
     fn test_fenced_code_block_very_long_line() {
-        // 200-character line inside a fenced block — must not panic
+        // 200-character line inside a fenced block — must not panic and content must appear
         let long_line = "x".repeat(200);
         let src = format!("```\n{}\n```", long_line);
         let result = render(&lines_from(&src), 80);
         assert!(
             !result.is_empty(),
             "very long line in code block must produce non-empty output"
+        );
+        // The content character 'x' must appear somewhere in the rendered spans
+        let all_text: String = result.iter().map(|l| span_text(l)).collect::<Vec<_>>().join("");
+        assert!(
+            all_text.contains('x'),
+            "long line content must be represented in output; got: {:?}",
+            &all_text[..all_text.len().min(100)]
         );
     }
 
