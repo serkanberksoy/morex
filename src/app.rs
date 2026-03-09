@@ -113,31 +113,14 @@ impl App {
         }
     }
 
-    /// Return the lines to display: rendered markdown when applicable, or
-    /// the raw buffer lines converted to `Line<'static>`.
-    #[allow(dead_code)]
-    pub fn rendered_lines(&mut self) -> &[Line<'static>] {
-        self.ensure_markdown_rendered();
-        if self.is_markdown {
-            if let Some(ref cache) = self.markdown_cache {
-                return cache.as_slice();
-            }
-        }
-        // Fallback: raw lines — we store them in the cache for a uniform interface
-        if self.markdown_cache.is_none() {
-            let lines: Vec<Line<'static>> = self
-                .current_buffer()
-                .lines
-                .iter()
-                .map(|l| Line::raw(l.clone()))
-                .collect();
-            self.markdown_cache = Some(lines);
-        }
-        self.markdown_cache.as_deref().unwrap_or(&[])
-    }
-
     pub fn current_buffer(&self) -> &Buffer {
-        &self.buffers[self.file_idx]
+        self.buffers.get(self.file_idx).unwrap_or_else(|| {
+            panic!(
+                "file_idx {} out of bounds (buffers len {})",
+                self.file_idx,
+                self.buffers.len()
+            )
+        })
     }
 
     fn total_lines(&self) -> usize {
@@ -580,10 +563,19 @@ impl App {
         let _ = crossterm::terminal::disable_raw_mode();
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen);
 
-        let _ = std::process::Command::new(&editor)
+        match std::process::Command::new(&editor)
             .arg(&line_arg)
             .arg(&file)
-            .status();
+            .status()
+        {
+            Ok(status) if !status.success() => {
+                self.status_msg = Some(format!("{} exited with {}", editor, status));
+            }
+            Err(e) => {
+                self.status_msg = Some(format!("failed to launch {}: {}", editor, e));
+            }
+            _ => {}
+        }
 
         let _ = crossterm::terminal::enable_raw_mode();
         let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen);
