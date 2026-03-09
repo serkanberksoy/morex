@@ -259,4 +259,62 @@ mod tests {
         // After reset, next() should start from the beginning again
         assert_eq!(state.next(), Some(0));
     }
+
+    // -- T-67: highlight_line edge cases --------------------------------------
+
+    #[test]
+    fn test_highlight_line_multiple_matches() {
+        let mut state = SearchState::new();
+        // Line contains "ab" three times; set pattern against that line
+        let lines = make_lines(&["ab-ab-ab"]);
+        state.set_pattern("ab", &lines).unwrap();
+        let spans = state.highlight_line("ab-ab-ab", 0);
+        // Count highlighted spans (bool == true)
+        let match_count = spans.iter().filter(|(_, is_match)| *is_match).count();
+        assert_eq!(
+            match_count, 3,
+            "expected 3 highlighted regions, got: {:?}",
+            spans
+        );
+    }
+
+    #[test]
+    fn test_highlight_line_match_at_end() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["at the end"]);
+        state.set_pattern("end", &lines).unwrap();
+        let spans = state.highlight_line("at the end", 0);
+        // The last span should be a match
+        let last = spans.last().expect("spans must be non-empty");
+        assert!(last.1, "last span should be a match, got: {:?}", spans);
+        // The matched range should cover the last 3 bytes ("end")
+        let line = "at the end";
+        assert_eq!(last.0.end, line.len(), "match should extend to end of line");
+    }
+
+    #[test]
+    fn test_highlight_line_full_line_match() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["hello"]);
+        state.set_pattern("hello", &lines).unwrap();
+        let spans = state.highlight_line("hello", 0);
+        // Should be exactly one span covering the whole line, marked as a match
+        assert_eq!(spans.len(), 1, "full match should produce exactly one span");
+        assert_eq!(spans[0], (0..5, true));
+    }
+
+    #[test]
+    fn test_highlight_line_unicode_safe() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["visit café today"]);
+        state.set_pattern("café", &lines).unwrap();
+        // Must not panic; result must be non-empty
+        let spans = state.highlight_line("visit café today", 0);
+        assert!(
+            !spans.is_empty(),
+            "unicode match must return non-empty spans"
+        );
+        let match_count = spans.iter().filter(|(_, is_match)| *is_match).count();
+        assert_eq!(match_count, 1, "should find exactly one unicode match");
+    }
 }

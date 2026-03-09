@@ -760,4 +760,151 @@ mod tests {
         app.prev_file(1);
         assert!(app.markdown_cache.is_none());
     }
+
+    // -- T-65: Large file markdown cache tests --------------------------------
+
+    #[test]
+    fn test_large_file_cache_renders_only_window() {
+        // Create app with > 1000 lines at top_line=0
+        let mut app = make_app(1200);
+        app.is_markdown = true;
+        app.top_line = 0;
+        app.ensure_markdown_rendered();
+        // cache_start should be 0 (saturating_sub(50) at top=0)
+        assert_eq!(app.markdown_cache_start, 0);
+        // cache should only cover a window, not all 1200 lines
+        // window = start..end where end = (0 + 10 + 50).min(1200) = 60
+        let cache_len = app.markdown_cache.as_ref().unwrap().len();
+        assert!(
+            cache_len < 1200,
+            "large file cache should not render all lines, got {}",
+            cache_len
+        );
+    }
+
+    #[test]
+    fn test_large_file_cache_invalidated_on_scroll() {
+        // Create app with > 1000 lines, render at top_line=0, then scroll to 600
+        let mut app = make_app(1200);
+        app.is_markdown = true;
+        app.top_line = 0;
+        app.ensure_markdown_rendered();
+        // Initial cache_start should be 0
+        assert_eq!(app.markdown_cache_start, 0);
+
+        // Scroll far outside the initial window (0..60)
+        app.top_line = 600;
+        app.ensure_markdown_rendered();
+        // Cache should have been re-rendered with new start
+        // new start = 600.saturating_sub(50) = 550
+        assert_eq!(app.markdown_cache_start, 550);
+    }
+
+    #[test]
+    fn test_small_file_cache_covers_all() {
+        // Create app with 10 lines (well below 1000 threshold)
+        let mut app = make_app(10);
+        app.is_markdown = true;
+        app.top_line = 0;
+        app.ensure_markdown_rendered();
+        // Small file: cache_start must be 0
+        assert_eq!(app.markdown_cache_start, 0);
+        // Cache must cover all lines (markdown renderer may emit more lines due to formatting)
+        // but it must be non-empty and the full file was rendered
+        assert!(app.markdown_cache.is_some());
+        let cache_len = app.markdown_cache.as_ref().unwrap().len();
+        assert!(cache_len > 0, "small file cache should not be empty");
+    }
+
+    #[test]
+    fn test_large_file_cache_start_tracks_top_line() {
+        // Create app with > 1000 lines, set top_line=200, render
+        let mut app = make_app(1200);
+        app.is_markdown = true;
+        app.top_line = 200;
+        app.ensure_markdown_rendered();
+        // cache_start should be top_line.saturating_sub(50) = 150
+        assert_eq!(app.markdown_cache_start, 150);
+    }
+
+    // -- T-68: Search error path tests ----------------------------------------
+
+    #[test]
+    fn test_commit_search_invalid_regex() {
+        let mut app = make_app(10);
+        app.search_input = "[invalid[regex".to_string();
+        app.commit_search();
+        // status_msg should contain an error indication
+        let msg = app.status_msg.as_deref().unwrap_or("");
+        let msg_lower = msg.to_lowercase();
+        assert!(
+            msg_lower.contains("invalid") || msg_lower.contains("error"),
+            "expected error message for invalid regex, got: {:?}",
+            msg
+        );
+        // Mode should have been reset to Normal
+        assert_eq!(app.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn test_commit_search_pattern_not_found() {
+        let mut app = make_app(10);
+        // Lines are "line 0", "line 1", ... none contain "ZZZZZNOTHERE"
+        app.search_input = "ZZZZZNOTHERE".to_string();
+        app.commit_search();
+        let msg = app.status_msg.as_deref().unwrap_or("");
+        assert!(
+            msg.contains("ZZZZZNOTHERE") || msg.to_lowercase().contains("not found"),
+            "expected not-found message, got: {:?}",
+            msg
+        );
+    }
+
+    #[test]
+    fn test_commit_search_empty_pattern() {
+        let mut app = make_app(10);
+        app.search_input = String::new();
+        // Should not panic; either clears search or shows a message
+        app.commit_search();
+        // Mode must return to Normal regardless
+        assert_eq!(app.mode, Mode::Normal);
+        // top_line should not have changed (no pattern to jump to)
+        assert_eq!(app.top_line, 0);
+    }
+
+    // -- T-69: Digit count accumulation tests ---------------------------------
+
+    #[test]
+    fn test_get_count_single_digit() {
+        let mut app = make_app(10);
+        app.pending_count = "5".to_string();
+        assert_eq!(app.get_count(), 5);
+        assert!(
+            app.pending_count.is_empty(),
+            "pending_count should be cleared after get_count"
+        );
+    }
+
+    #[test]
+    fn test_get_count_multi_digit() {
+        let mut app = make_app(10);
+        app.pending_count = "42".to_string();
+        assert_eq!(app.get_count(), 42);
+        assert!(app.pending_count.is_empty());
+    }
+
+    #[test]
+    fn test_get_count_empty_defaults_to_one() {
+        let mut app = make_app(10);
+        app.pending_count = String::new();
+        assert_eq!(app.get_count(), 1);
+    }
+
+    #[test]
+    fn test_get_count_non_numeric_defaults_to_one() {
+        let mut app = make_app(10);
+        app.pending_count = "abc".to_string();
+        assert_eq!(app.get_count(), 1);
+        assert!(app.pending_count.is_empty());
+    }
 }

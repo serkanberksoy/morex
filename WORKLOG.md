@@ -276,3 +276,14 @@ Commit: 311b4ed
 ### [AGENT-2] STARTED 2026-03-09 — T-56: optimize markdown rendering for plain text
 ### [AGENT-2] T-56 DONE 2026-03-09 — optimized markdown rendering for plain text
 - Already implemented: lazy rendering for large files handles plain text efficiently
+
+### [AGENT-1] DONE 2026-03-09 — Wave 1 complete: T-57 through T-64
+- T-57/T-58: fixed large file markdown cache crash + scroll invalidation (commit a87f66d)
+- T-59/T-62/T-63/T-64: safe buffer access, editor error msg, remove dead rendered_lines() (commit 438939b)
+- T-60/T-61: QA test bugs — literal newlines, CI perf thresholds (commit 7201806)
+- All 63 Rust unit tests pass, clippy clean
+
+### [AGENT-3] DONE 2026-03-09 — review Wave 1 commits (a87f66d, 438939b, 7201806) → APPROVED
+- All 8 fixes verified correct (T-57 through T-64)
+- T-57/T-58 cache logic verified for all scroll scenarios including EOF and threshold boundary
+- No regressions identified

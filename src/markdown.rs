@@ -933,4 +933,61 @@ mod tests {
             "table formatting missing for empty cells"
         );
     }
+
+    // -- T-66: Code block edge cases ------------------------------------------
+
+    #[test]
+    fn test_fenced_code_block_empty() {
+        // Empty content between fences — should not panic and produce at least one line
+        let result = render(&lines_from("```\n```"), 40);
+        assert!(
+            !result.is_empty(),
+            "empty fenced block should produce at least one output line"
+        );
+    }
+
+    #[test]
+    fn test_fenced_code_block_unsupported_language() {
+        // "xyzzy" is not a language known to syntect — falls through to plain renderer
+        let result = render(&lines_from("```xyzzy\nfoo\n```"), 40);
+        assert!(!result.is_empty(), "unsupported language must not panic");
+        let all_text: String = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            all_text.contains("foo"),
+            "content 'foo' must appear in output; got: {:?}",
+            all_text
+        );
+    }
+
+    #[test]
+    fn test_fenced_code_block_very_long_line() {
+        // 200-character line inside a fenced block — must not panic
+        let long_line = "x".repeat(200);
+        let src = format!("```\n{}\n```", long_line);
+        let result = render(&lines_from(&src), 80);
+        assert!(
+            !result.is_empty(),
+            "very long line in code block must produce non-empty output"
+        );
+    }
+
+    #[test]
+    fn test_inline_code_in_paragraph() {
+        // Inline code span must have CODE_FG color set
+        let result = render(&lines_from("this is `code` text"), 80);
+        assert!(!result.is_empty());
+        assert!(
+            any_span(&result[0], |s| s.style.fg == Some(CODE_FG)),
+            "inline code must have CODE_FG color; spans: {:?}",
+            result[0]
+                .spans
+                .iter()
+                .map(|s| s.style.fg)
+                .collect::<Vec<_>>()
+        );
+    }
 }
