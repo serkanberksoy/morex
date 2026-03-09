@@ -832,7 +832,10 @@ mod tests {
         let result = render(&lines_from(src), 80);
         assert!(!result.is_empty());
         assert!(
-            any_span(&result[0], |s| s.style.add_modifier.contains(Modifier::BOLD)),
+            any_span(&result[0], |s| s
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)),
             "bold style must be preserved in table cell"
         );
         // Ensure table formatting is present
@@ -846,7 +849,10 @@ mod tests {
         let result = render(&lines_from(src), 80);
         assert!(!result.is_empty());
         assert!(
-            any_span(&result[0], |s| s.style.add_modifier.contains(Modifier::ITALIC)),
+            any_span(&result[0], |s| s
+                .style
+                .add_modifier
+                .contains(Modifier::ITALIC)),
             "italic style must be preserved in table cell"
         );
     }
@@ -857,7 +863,8 @@ mod tests {
         let result = render(&lines_from(src), 80);
         assert!(!result.is_empty());
         assert!(
-            any_span(&result[0], |s| s.style.fg == Some(CODE_FG) && s.style.bg == Some(CODE_BG)),
+            any_span(&result[0], |s| s.style.fg == Some(CODE_FG)
+                && s.style.bg == Some(CODE_BG)),
             "code style must be preserved in table cell"
         );
     }
@@ -868,7 +875,10 @@ mod tests {
         let result = render(&lines_from(src), 80);
         assert!(!result.is_empty());
         assert!(
-            any_span(&result[0], |s| s.style.add_modifier.contains(Modifier::CROSSED_OUT)),
+            any_span(&result[0], |s| s
+                .style
+                .add_modifier
+                .contains(Modifier::CROSSED_OUT)),
             "strikethrough style must be preserved in table cell"
         );
     }
@@ -918,6 +928,9 @@ mod tests {
         let result = render(&lines_from(src), 80);
         assert!(!result.is_empty());
         let text = span_text(&result[0]);
-        assert!(text.contains("|"), "table formatting missing for empty cells");
+        assert!(
+            text.contains("|"),
+            "table formatting missing for empty cells"
+        );
     }
 }

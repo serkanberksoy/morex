@@ -30,10 +30,12 @@ fn build_content_lines(app: &App, height: usize) -> Vec<Line<'static>> {
     // When in markdown mode, use the pre-rendered cache (populated before draw).
     if app.is_markdown {
         if let Some(ref cache) = app.markdown_cache {
-            let total = cache.len();
-            let start = app.top_line.min(total);
-            let end = (start + height).min(total);
-            return cache[start..end].to_vec();
+            // T-57: the cache may be a partial window starting at markdown_cache_start.
+            // Compute an offset relative to that window so we never slice past its end.
+            let cache_start = app.markdown_cache_start;
+            let offset = app.top_line.saturating_sub(cache_start).min(cache.len());
+            let end = (offset + height).min(cache.len());
+            return cache[offset..end].to_vec();
         }
     }
 

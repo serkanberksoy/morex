@@ -44,6 +44,9 @@ pub struct App {
     pub silent: bool,
     /// Lazily populated rendered markdown lines (only used when is_markdown).
     pub markdown_cache: Option<Vec<Line<'static>>>,
+    /// First source line index covered by `markdown_cache` (0 for small files,
+    /// `top_line.saturating_sub(50)` for large-file windows).
+    pub markdown_cache_start: usize,
 }
 
 impl App {
@@ -67,6 +70,7 @@ impl App {
             command_input: String::new(),
             silent: config.silent,
             markdown_cache: None,
+            markdown_cache_start: 0,
         }
     }
 
@@ -74,19 +78,36 @@ impl App {
     /// Call this once per event-loop iteration before `terminal.draw()`.
     /// For large files (> 1000 lines), only render visible portion for performance.
     pub fn ensure_markdown_rendered(&mut self) {
-        if self.is_markdown && self.markdown_cache.is_none() {
+        if !self.is_markdown {
+            return;
+        }
+
+        // T-58: Invalidate the cache when top_line has scrolled outside the cached window.
+        if let Some(ref cache) = self.markdown_cache {
+            let cache_end = self.markdown_cache_start + cache.len();
+            let view_end = self.top_line + self.viewport_height;
+            let window_ok = self.top_line >= self.markdown_cache_start && view_end <= cache_end;
+            if !window_ok {
+                self.markdown_cache = None;
+            }
+        }
+
+        if self.markdown_cache.is_none() {
             let lines = self.current_buffer().lines.clone();
             let vw = self.viewport_width;
-            
+
             // Optimization: for large files, only render visible portion
             const LARGE_FILE_THRESHOLD: usize = 1000;
             if lines.len() > LARGE_FILE_THRESHOLD {
-                // Calculate visible range with some padding for smooth scrolling
+                // Calculate visible range with some padding for smooth scrolling.
+                // T-57: record `cache_start` so ui.rs can compute the correct slice offset.
                 let start = self.top_line.saturating_sub(50);
                 let end = (self.top_line + self.viewport_height + 50).min(lines.len());
                 let visible_lines = &lines[start..end];
+                self.markdown_cache_start = start;
                 self.markdown_cache = Some(crate::markdown::render(visible_lines, vw));
             } else {
+                self.markdown_cache_start = 0;
                 self.markdown_cache = Some(crate::markdown::render(&lines, vw));
             }
         }
