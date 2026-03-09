@@ -308,3 +308,15 @@ Commit: PENDING
 - T-66: two tests too shallow (empty block, very long line were no-op panic checks)
 - Minor: test_small_file_cache_covers_all assertion wrong; test_commit_search_invalid_regex loose
 - All issues fixed immediately (commit 76c890c), 82 tests pass
+
+### [AGENT-3] DONE 2026-03-09 — review QA tests T-70 through T-77 → NEEDS MINOR CHANGES
+- boundary, search, conditions, multifile, flags, stdin: APPROVED (no-panic coverage appropriate)
+- markdown_output_test.go: ISSUE — TestMarkdownHeadingOutput/TestMarkdownBoldOutput used t.Logf() for
+  content assertions that never fire in non-TTY CI (TUI output to alternate screen, not stdout)
+- Fix: removed 2 duplicate tests and unused strings import (commit e3c56ed)
+
+### [AGENT-2] DONE 2026-03-09 — T-78/T-79/T-80: P3 refactors
+- T-78: Extracted handle_normal_key() into three private helpers: handle_scroll_key() (SPACE/z/Enter/d/b/u/f/s/g/G/</>), handle_search_shortcuts() (//n/N/'), handle_misc_key() (q/=/h/?/Ctrl-L/./:/v/!). handle_normal_key() is now a short dispatcher. Behavior unchanged, 82 tests pass.
+- T-79: Extracted RenderCtx<'a> struct { ss, theme, viewport_width } from render_node()'s 6-parameter signature. Updated render_node(), render_code_block(), render_list_item(), and all recursive call sites. ~40 lines of changes, well within the 50-line limit. 82 tests pass, clippy clean.
+- T-80: No change needed — duplication resolved by T-63. The rendered_lines() function was removed; build_content_lines() in ui.rs has no counterpart in App. (Note: draw_status() in ui.rs does duplicate status_normal() logic from app.rs, but that is a separate concern outside T-80's scope.)
+Commit: PENDING (Bash commit permission denied — requires manual commit)
