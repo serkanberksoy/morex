@@ -66,7 +66,12 @@ pub fn render(lines: &[String], viewport_width: usize) -> Vec<Line<'static>> {
 
     let mut out: Vec<Line<'static>> = Vec::new();
     let ctx = Context::default();
-    render_node(root, &ctx, &mut out, viewport_width, ss, theme);
+    let rctx = RenderCtx {
+        ss,
+        theme,
+        viewport_width,
+    };
+    render_node(root, &ctx, &mut out, &rctx);
     out
 }
 
@@ -83,6 +88,16 @@ struct Context {
 }
 
 // ---------------------------------------------------------------------------
+// Rendering context: syntect resources + viewport width
+// ---------------------------------------------------------------------------
+
+struct RenderCtx<'a> {
+    ss: &'a SyntaxSet,
+    theme: &'a Theme,
+    viewport_width: usize,
+}
+
+// ---------------------------------------------------------------------------
 // Recursive AST walker
 // ---------------------------------------------------------------------------
 
@@ -90,9 +105,7 @@ fn render_node<'a>(
     node: &'a AstNode<'a>,
     ctx: &Context,
     out: &mut Vec<Line<'static>>,
-    vw: usize,
-    ss: &SyntaxSet,
-    theme: &syntect::highlighting::Theme,
+    rctx: &RenderCtx<'_>,
 ) {
     let data = node.data.borrow();
     let value = &data.value;
@@ -102,7 +115,7 @@ fn render_node<'a>(
         NodeValue::Document => {
             drop(data);
             for child in node.children() {
-                render_node(child, ctx, out, vw, ss, theme);
+                render_node(child, ctx, out, rctx);
             }
         }
 
@@ -115,7 +128,7 @@ fn render_node<'a>(
                 ..ctx.clone()
             };
             for child in node.children() {
-                render_node(child, &child_ctx, &mut inner, vw, ss, theme);
+                render_node(child, &child_ctx, &mut inner, rctx);
             }
             let bar_style = Style::default().fg(BLOCKQUOTE_COLOR);
             for line in inner {
@@ -131,7 +144,7 @@ fn render_node<'a>(
             drop(data);
             let mut item_num = 1u32;
             for child in node.children() {
-                render_list_item(child, ctx, out, list_type, item_num, vw, ss, theme);
+                render_list_item(child, ctx, out, list_type, item_num, rctx);
                 item_num += 1;
             }
         }
@@ -141,7 +154,7 @@ fn render_node<'a>(
             // children if we ever land here directly.
             drop(data);
             for child in node.children() {
-                render_node(child, ctx, out, vw, ss, theme);
+                render_node(child, ctx, out, rctx);
             }
         }
 
@@ -177,20 +190,13 @@ fn render_node<'a>(
             let literal = cb.literal.clone();
             drop(data);
 
-            render_code_block(
-                out,
-                &literal,
-                if fenced { &info } else { "" },
-                vw,
-                ss,
-                theme,
-            );
+            render_code_block(out, &literal, if fenced { &info } else { "" }, rctx);
         }
 
         // -- Thematic break -------------------------------------------------
         NodeValue::ThematicBreak => {
             drop(data);
-            let w = vw.max(4);
+            let w = rctx.viewport_width.max(4);
             out.push(Line::from(Span::styled(
                 "─".repeat(w),
                 Style::default().fg(BLOCKQUOTE_COLOR),
@@ -229,7 +235,7 @@ fn render_node<'a>(
         _ => {
             drop(data);
             for child in node.children() {
-                render_node(child, ctx, out, vw, ss, theme);
+                render_node(child, ctx, out, rctx);
             }
         }
     }
@@ -243,12 +249,10 @@ fn render_code_block(
     out: &mut Vec<Line<'static>>,
     literal: &str,
     lang: &str,
-    vw: usize,
-    ss: &SyntaxSet,
-    theme: &syntect::highlighting::Theme,
+    rctx: &RenderCtx<'_>,
 ) {
     let border_style = Style::default().fg(BLOCKQUOTE_COLOR);
-    let inner_w = vw.saturating_sub(2).max(4);
+    let inner_w = rctx.viewport_width.saturating_sub(2).max(4);
     let top = format!("┌{}┐", "─".repeat(inner_w));
     let bot = format!("└{}┘", "─".repeat(inner_w));
 
@@ -257,15 +261,16 @@ fn render_code_block(
     let syntax_opt = if lang.is_empty() {
         None
     } else {
-        ss.find_syntax_by_token(lang)
-            .or_else(|| ss.find_syntax_by_extension(lang))
+        rctx.ss
+            .find_syntax_by_token(lang)
+            .or_else(|| rctx.ss.find_syntax_by_extension(lang))
     };
 
     match syntax_opt {
         Some(syntax) => {
-            let mut h = HighlightLines::new(syntax, theme);
+            let mut h = HighlightLines::new(syntax, rctx.theme);
             for raw_line in LinesWithEndings::from(literal) {
-                let ranges = h.highlight_line(raw_line, ss).unwrap_or_default();
+                let ranges = h.highlight_line(raw_line, rctx.ss).unwrap_or_default();
                 let spans: Vec<Span<'static>> = ranges
                     .into_iter()
                     .map(|(style, text)| {
@@ -298,16 +303,13 @@ fn render_code_block(
 // List item helper
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn render_list_item<'a>(
     node: &'a AstNode<'a>,
     ctx: &Context,
     out: &mut Vec<Line<'static>>,
     list_type: ListType,
     item_num: u32,
-    vw: usize,
-    ss: &SyntaxSet,
-    theme: &syntect::highlighting::Theme,
+    rctx: &RenderCtx<'_>,
 ) {
     let prefix: String = match list_type {
         ListType::Bullet => "  • ".to_string(),
@@ -316,7 +318,7 @@ fn render_list_item<'a>(
 
     let mut inner: Vec<Line<'static>> = Vec::new();
     for child in node.children() {
-        render_node(child, ctx, &mut inner, vw, ss, theme);
+        render_node(child, ctx, &mut inner, rctx);
     }
 
     let mut first = true;
@@ -974,7 +976,11 @@ mod tests {
             "very long line in code block must produce non-empty output"
         );
         // The content character 'x' must appear somewhere in the rendered spans
-        let all_text: String = result.iter().map(|l| span_text(l)).collect::<Vec<_>>().join("");
+        let all_text: String = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("");
         assert!(
             all_text.contains('x'),
             "long line content must be represented in output; got: {:?}",
