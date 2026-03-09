@@ -58,7 +58,7 @@ func generateLinesErrorTest(n int) string {
 	for i := 1; i <= n; i++ {
 		sb.WriteString("line ")
 		sb.WriteString(strconv.Itoa(i))
-		sb.WriteString(": the quick brown fox jumps over the lazy dog\\n")
+		sb.WriteString(": the quick brown fox jumps over the lazy dog\n")
 	}
 	return sb.String()
 }
