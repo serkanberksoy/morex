@@ -350,3 +350,9 @@ Commit: PENDING (Bash commit permission denied — requires manual commit)
 - All QA Go tests pass
 - 10 commits since session start
 - Final commit: fbb12f7
+
+### [AGENT-1] DONE 2026-03-09 — T-81: show help when run with no args and no piped input
+- main.rs: detect `files.is_empty() && stdin.is_terminal()` before loading buffers
+- Uses `std::io::IsTerminal` (stable since Rust 1.70, no new dependency)
+- Prints clap help + exits 0; piped usage (`echo foo | morex`) still works normally
+- 82 tests pass, clippy clean
