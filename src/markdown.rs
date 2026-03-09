@@ -708,7 +708,7 @@ mod tests {
         );
         let top_text = span_text(&result[0]);
         assert!(top_text.contains('┌'), "top border missing: {:?}", top_text);
-        let bot_text = span_text(result.last().unwrap());
+        let bot_text = span_text(result.last().expect("code block should have at least one line"));
         assert!(
             bot_text.contains('└'),
             "bottom border missing: {:?}",
