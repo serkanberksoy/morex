@@ -1,8 +1,11 @@
 // Package qa contains markdown output verification tests (T-76).
+// Note: morex is a TUI application that writes to the terminal buffer via
+// crossterm alternate screen, not to stdout. In non-TTY environments (CI),
+// stdout is always empty, so only no-panic assertions are possible here.
+// Content correctness is validated by Rust unit tests in src/markdown.rs.
 package qa
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/serkanb/morex/qa/harness"
@@ -11,7 +14,6 @@ import (
 // T-76: Markdown output verification
 
 // TestMarkdownHeadingNoPanic verifies that a markdown h1 heading does not crash.
-// Note: TUI output content is not inspectable; we assert no panic only.
 func TestMarkdownHeadingNoPanic(t *testing.T) {
 	m := harness.New(t)
 	content := "# Hello World\n\nsome text\n"
@@ -25,32 +27,6 @@ func TestMarkdownBoldNoPanic(t *testing.T) {
 	content := "**bold text** here\n"
 	_, stderr, _ := m.RunWithInput([]string{"-m", "-e"}, content)
 	noPanic(t, stderr)
-}
-
-// TestMarkdownHeadingOutput verifies that -m renders the heading without crashing
-// and (when output is captured) preserves the heading text.
-func TestMarkdownHeadingOutput(t *testing.T) {
-	m := harness.New(t)
-	content := "# Hello World\n\nsome text\n"
-	stdout, stderr, _ := m.RunWithInput([]string{"-m", "-e"}, content)
-	noPanic(t, stderr)
-	// If any output was captured, the heading text should appear somewhere.
-	combined := stdout + stderr
-	if combined != "" && !strings.Contains(combined, "Hello World") {
-		t.Logf("heading text not found in combined output (may be normal in non-tty CI): %q", combined)
-	}
-}
-
-// TestMarkdownBoldOutput verifies that -m renders bold text without crashing.
-func TestMarkdownBoldOutput(t *testing.T) {
-	m := harness.New(t)
-	content := "**bold text** here\n"
-	stdout, stderr, _ := m.RunWithInput([]string{"-m", "-e"}, content)
-	noPanic(t, stderr)
-	combined := stdout + stderr
-	if combined != "" && !strings.Contains(combined, "bold text") {
-		t.Logf("bold text not found in combined output (may be normal in non-tty CI): %q", combined)
-	}
 }
 
 // TestMarkdownCodeBlock verifies that a fenced code block with -m does not crash.
