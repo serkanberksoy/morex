@@ -72,11 +72,23 @@ impl App {
 
     /// Populate `markdown_cache` if `is_markdown` and the cache is empty.
     /// Call this once per event-loop iteration before `terminal.draw()`.
+    /// For large files (> 1000 lines), only render visible portion for performance.
     pub fn ensure_markdown_rendered(&mut self) {
         if self.is_markdown && self.markdown_cache.is_none() {
             let lines = self.current_buffer().lines.clone();
             let vw = self.viewport_width;
-            self.markdown_cache = Some(crate::markdown::render(&lines, vw));
+            
+            // Optimization: for large files, only render visible portion
+            const LARGE_FILE_THRESHOLD: usize = 1000;
+            if lines.len() > LARGE_FILE_THRESHOLD {
+                // Calculate visible range with some padding for smooth scrolling
+                let start = self.top_line.saturating_sub(50);
+                let end = (self.top_line + self.viewport_height + 50).min(lines.len());
+                let visible_lines = &lines[start..end];
+                self.markdown_cache = Some(crate::markdown::render(visible_lines, vw));
+            } else {
+                self.markdown_cache = Some(crate::markdown::render(&lines, vw));
+            }
         }
     }
 
