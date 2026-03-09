@@ -5,7 +5,7 @@ mod markdown;
 mod search;
 mod ui;
 
-use std::io;
+use std::io::{self, IsTerminal};
 use std::time::Duration;
 
 use clap::Parser;
@@ -43,7 +43,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.start_pattern = start_pattern;
     config.start_line = start_line;
 
-    // 4. Load buffers
+    // 4. Load buffers — if no files and stdin is a TTY, show help and exit
+    if config.files.is_empty() && io::stdin().is_terminal() {
+        use clap::CommandFactory;
+        Cli::command().print_help()?;
+        println!();
+        std::process::exit(0);
+    }
+
     let mut buffers = if config.files.is_empty() {
         vec![load_stdin()?]
     } else {

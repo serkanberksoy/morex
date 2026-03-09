@@ -76,6 +76,30 @@ Commit: ee9bdcd
 | P5       | T-08 | DONE   | search.rs: gate test-only current() with #[cfg(test)] not allow(dead_code) | Agent 2  |
 | P5       | T-09 | DONE   | markdown.rs: remove dead cell_lines and alt_out Vec allocations          | Agent 2  |
 | P2       | T-10 | DONE   | markdown.rs: replace panicking theme index with safe fallback            | Agent 2  |
+| P1       | T-57 | DONE   | ui.rs: large file partial-cache slice panic fixed (markdown_cache_start) | Agent 2  |
+| P1       | T-58 | DONE   | app.rs: markdown cache now invalidated when top_line scrolls outside window | Agent 2 |
+| P1       | T-59 | DONE   | app.rs: current_buffer() uses .get() with descriptive panic message     | Agent 2  |
+| P2       | T-60 | DONE   | error_test.go: literal \n fixed to real newlines in generateLinesErrorTest | Agent 4 |
+| P2       | T-61 | DONE   | ci_performance_test.go: thresholds calibrated (50/100/500ms) + guard    | Agent 4  |
+| P2       | T-62 | DONE   | app.rs: editor launch errors now shown in status_msg instead of silently ignored | Agent 2 |
+| P2       | T-63 | DONE   | app.rs: dead rendered_lines() function removed                          | Agent 2  |
+| P2       | T-64 | DONE   | app.rs: squeeze_blank #[allow(dead_code)] confirmed correct; no change  | Agent 2  |
+| P2       | T-65 | DONE   | app.rs: 4 unit tests for large file cache (window, invalidation, offset) | Agent 2 |
+| P2       | T-66 | DONE   | markdown.rs: 4 unit tests for code block edge cases                     | Agent 2  |
+| P2       | T-67 | DONE   | search.rs: 5 unit tests for highlight_line (multi-match, boundary, unicode) | Agent 2 |
+| P2       | T-68 | DONE   | app.rs: 3 unit tests for search error paths (invalid regex, not found, empty) | Agent 2 |
+| P2       | T-69 | DONE   | app.rs: 5 unit tests for digit count accumulation                       | Agent 2  |
+| P2       | T-70 | DONE   | qa/boundary_test.go: start-at-line boundary (+0, +999999, +invalid)     | Agent 4  |
+| P2       | T-71 | DONE   | qa/search_test.go: search behavior (found, not found, regex meta, invalid) | Agent 4 |
+| P2       | T-72 | DONE   | qa/conditions_test.go: error conditions (directory, empty+md, unicode, CRLF) | Agent 4 |
+| P2       | T-73 | DONE   | qa/multifile_test.go: multi-file navigation (two files, one nonexistent) | Agent 4 |
+| P2       | T-74 | DONE   | qa/flags_test.go: untested CLI flags (-f, -c, -n)                      | Agent 4  |
+| P2       | T-75 | DONE   | qa/stdin_test.go: pipe/stdin (CRLF, null bytes, stdin vs file equiv)    | Agent 4  |
+| P3       | T-76 | DONE   | qa/markdown_output_test.go: markdown no-panic tests (heading, bold, code, mixed) | Agent 4 |
+| P3       | T-77 | DONE   | qa/conditions_test.go: edge cases (scroll EOF, search empty, long line) | Agent 4  |
+| P3       | T-78 | DONE   | app.rs: handle_normal_key() split into handle_scroll/search/misc helpers | Agent 2 |
+| P3       | T-79 | DONE   | markdown.rs: RenderCtx struct extracted; render_node() params reduced   | Agent 2  |
+| P3       | T-80 | DONE   | no change needed — duplication resolved by T-63                         | Agent 2  |
 
 ---
 
@@ -320,3 +344,9 @@ Commit: PENDING
 - T-79: Extracted RenderCtx<'a> struct { ss, theme, viewport_width } from render_node()'s 6-parameter signature. Updated render_node(), render_code_block(), render_list_item(), and all recursive call sites. ~40 lines of changes, well within the 50-line limit. 82 tests pass, clippy clean.
 - T-80: No change needed — duplication resolved by T-63. The rendered_lines() function was removed; build_content_lines() in ui.rs has no counterpart in App. (Note: draw_status() in ui.rs does duplicate status_normal() logic from app.rs, but that is a separate concern outside T-80's scope.)
 Commit: PENDING (Bash commit permission denied — requires manual commit)
+
+### [AGENT-1] DONE 2026-03-09 — all backlog items T-57 through T-80 complete
+- 82 Rust unit tests pass, clippy clean
+- All QA Go tests pass
+- 10 commits since session start
+- Final commit: fbb12f7
