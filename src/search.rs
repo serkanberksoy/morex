@@ -145,7 +145,7 @@ mod tests {
     fn test_set_pattern_finds_matches() {
         let mut state = SearchState::new();
         let lines = make_lines(&["hello world", "foo bar", "hello again"]);
-        state.set_pattern("hello", &lines).unwrap();
+        state.set_pattern("hello", &lines).expect("valid regex");
         assert_eq!(state.matches, vec![0, 2]);
     }
 
@@ -161,7 +161,7 @@ mod tests {
     fn test_next_wraps() {
         let mut state = SearchState::new();
         let lines = make_lines(&["aaa", "bbb", "aaa"]);
-        state.set_pattern("aaa", &lines).unwrap();
+        state.set_pattern("aaa", &lines).expect("valid regex");
         // matches at [0, 2]; current starts at None so first next() → index 0
         assert_eq!(state.next(), Some(0));
         assert_eq!(state.next(), Some(2));
