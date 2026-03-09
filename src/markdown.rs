@@ -805,7 +805,7 @@ mod tests {
             "expected top border + content + bottom border"
         );
         let top = span_text(&result[0]);
-        let bot = span_text(result.last().unwrap());
+        let bot = span_text(result.last().expect("code block should have at least one line"));
         assert!(top.contains('┌'), "top border missing");
         assert!(bot.contains('└'), "bottom border missing");
     }
