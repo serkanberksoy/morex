@@ -55,9 +55,6 @@ pub struct App {
     pub search_count: usize,
     /// Auto-advance to next file at EOF (from -f / --no-pause flag).
     pub no_pause: bool,
-    /// Skip alternate screen (from -p / --print-over flag).
-    #[allow(dead_code)]
-    pub print_over: bool,
     /// Clear screen before each page draw (from -c / --clean-print flag).
     pub clean_print: bool,
 }
@@ -88,7 +85,6 @@ impl App {
             secure_mode: false,
             search_count: 1,
             no_pause: config.no_pause,
-            print_over: config.print_over,
             clean_print: config.clean_print,
         }
     }
@@ -234,6 +230,7 @@ impl App {
             }
             Err(e) => {
                 self.status_msg = Some(format!("Invalid regex: {}", e));
+                self.search_count = 1; // reset stale count on error
             }
         }
         self.search.wrapped = false;
