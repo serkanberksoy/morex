@@ -113,6 +113,11 @@ Commit: ee9bdcd
 | P3       | T-91 | DONE   | app.rs: z key with count prefix resizes viewport_height                 | Agent 2  |
 | P3       | T-92 | DONE   | app.rs: bare ! enters command mode pre-filled with "!"                  | Agent 2  |
 | P3       | T-93 | DONE   | app.rs: handle Ctrl-C in raw mode → quit in any mode                    | Agent 2  |
+| P3       | T-94 | TODO   | markdown.rs: differentiate H5/H6 styles from H4 (distinct colors)      | Agent 2  |
+| P2       | T-95 | TODO   | markdown.rs: task list checkboxes (- [ ] / - [x] → ☐/☑)                | Agent 2  |
+| P2       | T-96 | TODO   | markdown.rs: nested list indentation (depth-aware prefix/indent)        | Agent 2  |
+| P1       | T-97 | TODO   | markdown.rs: table column alignment + header separator row              | Agent 2  |
+| P1       | T-98 | TODO   | markdown.rs: paragraph word wrap to viewport width                      | Agent 2  |
 
 ---
 
@@ -403,3 +408,19 @@ Commit: 96adbf6
 - P2: T-84 MORESECURE/PAGERSECURE, T-85 count prefix :n/:p, T-86 count prefix /pattern, T-87 search wrap message
 - P3: T-88 -f flag, T-89 -p flag, T-90 -c flag, T-91 z count resize, T-92 bare !cmd, T-93 Ctrl-C in raw mode
 - Architectural gap (no task ID): lazy/streaming file load for files > a few MB (complex; deferred)
+
+### [AGENT-2] DONE 2026-03-11 — T-94 through T-98: markdown rendering improvements (commit 96cfd7d)
+- T-94: H5 (`      - ` prefix, no bold) and H6 (`        ~ ` prefix, no bold) now distinct from H4
+- T-95: comrak tasklist extension enabled; ☐/☑ rendered for unchecked/checked items
+- T-96: list_depth field in Context; sub-lists indented 2 extra spaces per depth level
+- T-97: render_table rewritten — columns padded to max width, ├─┼─┤ separator after header row
+- T-98: wrap_spans() helper added; paragraphs word-wrap to viewport_width
+- 100 tests pass (10 new), clippy clean
+Commit: 96cfd7d
+
+### [AGENT-4] DONE 2026-03-11 — QA run + new markdown render tests (commit 8d94274)
+- All existing QA tests pass (no regressions)
+- markdown_render_test.go: 5 new no-panic tests (task lists, nested lists, table alignment, H5/H6, long paragraph wrap)
+Commit: 8d94274
+
+### [AGENT-3] PENDING 2026-03-11 — reviewing commit 96cfd7d (T-94–T-98)
