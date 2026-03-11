@@ -6,6 +6,8 @@ pub struct SearchState {
     pub matches: Vec<usize>,
     current: Option<usize>,
     pub origin: usize,
+    /// Set to true by next()/prev() when the search wraps around.
+    pub wrapped: bool,
 }
 
 impl SearchState {
@@ -15,6 +17,7 @@ impl SearchState {
             matches: Vec::new(),
             current: None,
             origin: 0,
+            wrapped: false,
         }
     }
 
@@ -40,26 +43,45 @@ impl SearchState {
     /// Returns the line index of the next match, wrapping around.
     pub fn next(&mut self) -> Option<usize> {
         if self.matches.is_empty() {
+            self.wrapped = false;
             return None;
         }
         let len = self.matches.len();
-        self.current = Some(match self.current {
-            None => 0,
-            Some(i) => (i + 1) % len,
-        });
+        let (new_idx, did_wrap) = match self.current {
+            None => (0, false),
+            Some(i) => {
+                let next = i + 1;
+                if next >= len {
+                    (0, true)
+                } else {
+                    (next, false)
+                }
+            }
+        };
+        self.wrapped = did_wrap;
+        self.current = Some(new_idx);
         self.current.map(|i| self.matches[i])
     }
 
     /// Returns the line index of the previous match, wrapping around.
     pub fn prev(&mut self) -> Option<usize> {
         if self.matches.is_empty() {
+            self.wrapped = false;
             return None;
         }
         let len = self.matches.len();
-        self.current = Some(match self.current {
-            None => len - 1,
-            Some(i) => (i + len - 1) % len,
-        });
+        let (new_idx, did_wrap) = match self.current {
+            None => (len - 1, true),
+            Some(i) => {
+                if i == 0 {
+                    (len - 1, true)
+                } else {
+                    (i - 1, false)
+                }
+            }
+        };
+        self.wrapped = did_wrap;
+        self.current = Some(new_idx);
         self.current.map(|i| self.matches[i])
     }
 
@@ -244,6 +266,22 @@ mod tests {
     }
 
     // T-04: verify reset_origin clears current match index
+    // -- T-87: wrap detection ------------------------------------------------
+
+    #[test]
+    fn test_search_wrap_detected() {
+        let mut state = SearchState::new();
+        let lines = make_lines(&["aaa", "bbb", "aaa"]);
+        state.set_pattern("aaa", &lines).expect("valid regex");
+        // matches at [0, 2]
+        assert_eq!(state.next(), Some(0));
+        assert!(!state.wrapped, "first next should not wrap");
+        assert_eq!(state.next(), Some(2));
+        assert!(!state.wrapped, "second next should not wrap");
+        assert_eq!(state.next(), Some(0));
+        assert!(state.wrapped, "third next should wrap");
+    }
+
     #[test]
     fn test_reset_origin_clears_current() {
         let mut state = SearchState::new();

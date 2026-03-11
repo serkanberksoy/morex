@@ -95,6 +95,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut app = App::new(buffers, &config);
     app.is_markdown = is_markdown;
 
+    // T-82: mark pipe input so backward scroll can be blocked
+    app.is_pipe = config.files.is_empty();
+
+    // T-83: POSIXLY_CORRECT disables exit-at-EOF extension
+    if std::env::var("POSIXLY_CORRECT").is_ok() {
+        app.exit_on_eof = false;
+    }
+
+    // T-84: MORESECURE / PAGERSECURE enable secure mode
+    let secure_mode = std::env::var("MORESECURE").is_ok() || std::env::var("PAGERSECURE").is_ok();
+    app.secure_mode = secure_mode;
+
     // 8. Apply start position
     if let Some(line) = config.start_line {
         app.jump_to_line(line.saturating_sub(1));
@@ -103,7 +115,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 9. Set up terminal
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
+    // T-89: -p/print_over skips alternate screen
+    if !config.print_over {
+        execute!(stdout, EnterAlternateScreen)?;
+    }
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -133,7 +148,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 10. Event loop
     loop {
         app.ensure_markdown_rendered();
-        terminal.draw(|f| ui::draw(f, &app))?;
+        terminal.draw(|f| {
+            // T-90: -c/clean_print clears the screen before each page draw
+            if app.clean_print {
+                f.render_widget(ratatui::widgets::Clear, f.area());
+            }
+            ui::draw(f, &app);
+        })?;
 
         if event::poll(Duration::from_millis(50))? {
             match event::read()? {
@@ -156,11 +177,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if app.exit_on_eof && app.at_eof() {
             break;
         }
+
+        // T-88: -f/no_pause: auto-advance to next file at EOF
+        if app.no_pause && app.at_eof() && app.file_idx + 1 < app.buffers.len() {
+            app.next_file(1);
+        }
     }
 
     // 11. Restore terminal
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    // T-89: only leave alternate screen if we entered it
+    if !config.print_over {
+        execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    }
     terminal.show_cursor()?;
 
     Ok(())

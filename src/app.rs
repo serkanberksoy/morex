@@ -47,6 +47,19 @@ pub struct App {
     /// First source line index covered by `markdown_cache` (0 for small files,
     /// `top_line.saturating_sub(50)` for large-file windows).
     pub markdown_cache_start: usize,
+    /// True when input came from a pipe (stdin); backward scroll is disabled.
+    pub is_pipe: bool,
+    /// True when MORESECURE or PAGERSECURE env var is set.
+    pub secure_mode: bool,
+    /// Count to use when jumping to Nth search match.
+    pub search_count: usize,
+    /// Auto-advance to next file at EOF (from -f / --no-pause flag).
+    pub no_pause: bool,
+    /// Skip alternate screen (from -p / --print-over flag).
+    #[allow(dead_code)]
+    pub print_over: bool,
+    /// Clear screen before each page draw (from -c / --clean-print flag).
+    pub clean_print: bool,
 }
 
 impl App {
@@ -71,6 +84,12 @@ impl App {
             silent: config.silent,
             markdown_cache: None,
             markdown_cache_start: 0,
+            is_pipe: false,
+            secure_mode: false,
+            search_count: 1,
+            no_pause: config.no_pause,
+            print_over: config.print_over,
+            clean_print: config.clean_print,
         }
     }
 
@@ -203,14 +222,21 @@ impl App {
             Ok(()) => {
                 if let Some(line) = self.search.next() {
                     self.jump_to_line(line);
+                    // Jump to Nth match (search_count already consumed 1)
+                    let remaining = self.search_count.saturating_sub(1);
+                    if remaining > 0 {
+                        self.search_next(remaining);
+                    }
                 } else if !pat.is_empty() {
                     self.status_msg = Some(format!("Pattern not found: {}", pat));
                 }
+                self.search_count = 1;
             }
             Err(e) => {
                 self.status_msg = Some(format!("Invalid regex: {}", e));
             }
         }
+        self.search.wrapped = false;
         self.mode = Mode::Normal;
     }
 
@@ -218,6 +244,9 @@ impl App {
         for _ in 0..n {
             if let Some(line) = self.search.next() {
                 self.jump_to_line(line);
+                if self.search.wrapped {
+                    self.status_msg = Some("search wrapped".to_string());
+                }
             } else {
                 self.status_msg = Some("No search pattern".to_string());
                 break;
@@ -229,6 +258,9 @@ impl App {
         for _ in 0..n {
             if let Some(line) = self.search.prev() {
                 self.jump_to_line(line);
+                if self.search.wrapped {
+                    self.status_msg = Some("search wrapped".to_string());
+                }
             } else {
                 self.status_msg = Some("No search pattern".to_string());
                 break;
@@ -281,6 +313,11 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        // Ctrl-C always quits regardless of mode
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.quit = true;
+            return;
+        }
         match self.mode {
             Mode::Normal => self.handle_normal_key(key),
             Mode::Search => self.handle_search_key(key),
@@ -310,12 +347,29 @@ impl App {
     /// Handle scrolling and navigation keys. Returns true if the key was consumed.
     fn handle_scroll_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            // Scroll down one page
-            KeyCode::Char(' ') | KeyCode::Char('z') => {
+            // Scroll down one page (space always by pages; z with count resizes viewport)
+            KeyCode::Char(' ') => {
                 let count = self.get_count();
                 let n = count * self.viewport_height;
                 self.last_cmd = LastCmd::ScrollDown(n);
                 self.scroll_down(n);
+            }
+
+            // z: if count set, resize viewport to count lines then scroll; else one page
+            KeyCode::Char('z') => {
+                let count_str = self.pending_count.clone();
+                if !count_str.is_empty() {
+                    let new_height = self.get_count().max(1);
+                    self.viewport_height = new_height;
+                    let n = new_height;
+                    self.last_cmd = LastCmd::ScrollDown(n);
+                    self.scroll_down(n);
+                } else {
+                    let count = self.get_count();
+                    let n = count * self.viewport_height;
+                    self.last_cmd = LastCmd::ScrollDown(n);
+                    self.scroll_down(n);
+                }
             }
 
             // Scroll down one line
@@ -338,16 +392,26 @@ impl App {
                 }
             }
 
-            // Scroll up one page
+            // Scroll up one page (blocked for pipes)
             KeyCode::Char('b') => {
+                if self.is_pipe {
+                    self.pending_count = String::new();
+                    self.status_msg = Some("Cannot scroll backward through a pipe".to_string());
+                    return true;
+                }
                 let count = self.get_count();
                 let n = count * self.viewport_height;
                 self.last_cmd = LastCmd::ScrollUp(n);
                 self.scroll_up(n);
             }
 
-            // Ctrl-U or u: half page up
+            // Ctrl-U or u: half page up (blocked for pipes)
             KeyCode::Char('u') => {
+                if self.is_pipe {
+                    self.pending_count = String::new();
+                    self.status_msg = Some("Cannot scroll backward through a pipe".to_string());
+                    return true;
+                }
                 self.last_cmd = LastCmd::HalfUp;
                 self.scroll_half_up();
             }
@@ -387,7 +451,7 @@ impl App {
         match key.code {
             // Enter search mode
             KeyCode::Char('/') => {
-                self.pending_count = String::new();
+                self.search_count = self.get_count(); // consumes pending_count
                 self.search_input.clear();
                 self.mode = Mode::Search;
             }
@@ -468,13 +532,23 @@ impl App {
             // Launch editor
             KeyCode::Char('v') => {
                 self.pending_count = String::new();
-                self.launch_editor();
+                if self.secure_mode {
+                    self.status_msg = Some("Editor disabled in secure mode".to_string());
+                } else {
+                    self.launch_editor();
+                }
             }
 
-            // Shell command hint
+            // Bare ! enters command mode pre-filled with !
             KeyCode::Char('!') => {
-                self.pending_count = String::new();
-                self.status_msg = Some("use :!cmd to run shell commands".to_string());
+                if self.secure_mode {
+                    self.pending_count = String::new();
+                    self.status_msg = Some("Shell commands disabled in secure mode".to_string());
+                } else {
+                    self.pending_count = String::new();
+                    self.command_input = "!".to_string();
+                    self.mode = Mode::Command;
+                }
             }
 
             // Invalid key in silent mode
@@ -537,12 +611,24 @@ impl App {
 
     fn dispatch_command(&mut self, cmd: &str) {
         let trimmed = cmd.trim();
-        match trimmed {
+
+        // Parse optional leading integer count (e.g. "2n" → count=2, rest="n")
+        let digit_end = trimmed
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(trimmed.len());
+        let count: usize = if digit_end > 0 {
+            trimmed[..digit_end].parse::<usize>().unwrap_or(1).max(1)
+        } else {
+            1
+        };
+        let rest = &trimmed[digit_end..];
+
+        match rest {
             "n" => {
-                self.next_file(1);
+                self.next_file(count);
             }
             "p" => {
-                self.prev_file(1);
+                self.prev_file(count);
             }
             "f" => {
                 let msg = self.status_normal();
@@ -552,6 +638,10 @@ impl App {
                 self.quit = true;
             }
             s if s.starts_with('!') => {
+                if self.secure_mode {
+                    self.status_msg = Some("Shell commands disabled in secure mode".to_string());
+                    return;
+                }
                 let shell_cmd = &s[1..];
                 if !shell_cmd.is_empty() {
                     self.run_shell(shell_cmd);
@@ -931,5 +1021,154 @@ mod tests {
         app.pending_count = "abc".to_string();
         assert_eq!(app.get_count(), 1);
         assert!(app.pending_count.is_empty());
+    }
+
+    // -- T-82: pipe backward scroll blocked -----------------------------------
+
+    #[test]
+    fn test_pipe_backward_scroll_blocked() {
+        let mut app = make_app(100);
+        app.top_line = 20;
+        app.is_pipe = true;
+
+        // 'b' should be blocked
+        let key_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE);
+        app.handle_key(key_b);
+        assert_eq!(app.top_line, 20, "top_line must not change for 'b' on pipe");
+        assert!(
+            app.status_msg
+                .as_deref()
+                .unwrap_or("")
+                .contains("Cannot scroll backward"),
+            "expected pipe error message for 'b'"
+        );
+
+        // 'u' should also be blocked
+        app.status_msg = None;
+        let key_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE);
+        app.handle_key(key_u);
+        assert_eq!(app.top_line, 20, "top_line must not change for 'u' on pipe");
+        assert!(
+            app.status_msg
+                .as_deref()
+                .unwrap_or("")
+                .contains("Cannot scroll backward"),
+            "expected pipe error message for 'u'"
+        );
+    }
+
+    // -- T-84: secure mode blocks shell ---------------------------------------
+
+    #[test]
+    fn test_secure_mode_blocks_shell() {
+        let mut app = make_app(10);
+        app.secure_mode = true;
+
+        // dispatch_command with !cmd should be blocked
+        app.dispatch_command("!echo hello");
+        assert!(
+            app.status_msg
+                .as_deref()
+                .unwrap_or("")
+                .contains("secure mode"),
+            "expected secure mode message for shell command"
+        );
+    }
+
+    // -- T-85: count prefix for :n/:p -----------------------------------------
+
+    #[test]
+    fn test_dispatch_command_count_n() {
+        let cli = Cli::parse_from(["morex"]);
+        let bufs: Vec<Buffer> = (0..5)
+            .map(|i| Buffer {
+                lines: vec![format!("file {}", i)],
+                source: Source::Stdin,
+            })
+            .collect();
+        let mut app = App::new(bufs, &cli);
+        app.viewport_height = 10;
+        app.dispatch_command("2n");
+        assert_eq!(app.file_idx, 2, ":2n should advance 2 files");
+    }
+
+    #[test]
+    fn test_dispatch_command_count_p() {
+        let cli = Cli::parse_from(["morex"]);
+        let bufs: Vec<Buffer> = (0..5)
+            .map(|i| Buffer {
+                lines: vec![format!("file {}", i)],
+                source: Source::Stdin,
+            })
+            .collect();
+        let mut app = App::new(bufs, &cli);
+        app.viewport_height = 10;
+        app.file_idx = 4;
+        app.dispatch_command("3p");
+        assert_eq!(app.file_idx, 1, ":3p should go back 3 files");
+    }
+
+    // -- T-86: count prefix for /pattern --------------------------------------
+
+    #[test]
+    fn test_search_count_jumps_to_nth() {
+        let _app = make_app(0);
+        // Build a buffer with lines where "match" appears at lines 0, 5, 10
+        let lines: Vec<String> = (0..20)
+            .map(|i| {
+                if i % 5 == 0 {
+                    "match".to_string()
+                } else {
+                    "other".to_string()
+                }
+            })
+            .collect();
+        let buf = Buffer {
+            lines,
+            source: Source::Stdin,
+        };
+        let cli = Cli::parse_from(["morex"]);
+        let mut app2 = App::new(vec![buf], &cli);
+        app2.viewport_height = 1;
+        app2.viewport_width = 80;
+
+        // Search for 3rd match (lines 0, 5, 10 → should land on 10)
+        app2.search_count = 3;
+        app2.search_input = "match".to_string();
+        app2.commit_search();
+        assert_eq!(
+            app2.top_line, 10,
+            "3rd match should be at line 10, got {}",
+            app2.top_line
+        );
+        // search_count should be reset to 1
+        assert_eq!(app2.search_count, 1);
+    }
+
+    // -- T-91: z with count resizes viewport ----------------------------------
+
+    #[test]
+    fn test_z_with_count_resizes_viewport() {
+        let mut app = make_app(100);
+        app.viewport_height = 10;
+        // Set count prefix to 20, then press 'z'
+        app.pending_count = "20".to_string();
+        let key_z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE);
+        app.handle_key(key_z);
+        assert_eq!(
+            app.viewport_height, 20,
+            "z with count 20 should resize viewport to 20"
+        );
+    }
+
+    // -- T-93: Ctrl-C quits ---------------------------------------------------
+
+    #[test]
+    fn test_ctrl_c_quits() {
+        let mut app = make_app(10);
+        assert!(!app.quit);
+        let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        app.handle_key(key);
+        assert!(app.quit, "Ctrl-C should set quit=true");
     }
 }
