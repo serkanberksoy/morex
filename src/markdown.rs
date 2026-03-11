@@ -25,6 +25,8 @@ pub(crate) const H1_COLOR: Color = Color::Cyan;
 pub(crate) const H2_COLOR: Color = Color::Blue;
 pub(crate) const H3_COLOR: Color = Color::LightBlue;
 pub(crate) const H4_COLOR: Color = Color::Gray;
+pub(crate) const H5_COLOR: Color = Color::DarkGray;
+pub(crate) const H6_COLOR: Color = Color::DarkGray;
 pub(crate) const LINK_COLOR: Color = Color::Blue;
 pub(crate) const BLOCKQUOTE_COLOR: Color = Color::DarkGray;
 pub(crate) const CODE_FG: Color = Color::Yellow;
@@ -50,6 +52,7 @@ pub fn render(lines: &[String], viewport_width: usize) -> Vec<Line<'static>> {
     opts.extension.strikethrough = true;
     opts.extension.table = true;
     opts.extension.autolink = true;
+    opts.extension.tasklist = true;
 
     let root = comrak::parse_document(&arena, &src, &opts);
 
@@ -85,6 +88,7 @@ struct Context {
     italic: bool,
     strikethrough: bool,
     blockquote: bool,
+    list_depth: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -142,14 +146,18 @@ fn render_node<'a>(
         NodeValue::List(list) => {
             let list_type = list.list_type;
             drop(data);
+            let child_ctx = Context {
+                list_depth: ctx.list_depth + 1,
+                ..ctx.clone()
+            };
             let mut item_num = 1u32;
             for child in node.children() {
-                render_list_item(child, ctx, out, list_type, item_num, rctx);
+                render_list_item(child, &child_ctx, out, list_type, item_num, rctx);
                 item_num += 1;
             }
         }
 
-        NodeValue::Item(_) => {
+        NodeValue::Item(_) | NodeValue::TaskItem(_) => {
             // Items are handled by the List branch above; fall through to
             // children if we ever land here directly.
             drop(data);
@@ -179,7 +187,7 @@ fn render_node<'a>(
                 collect_inline(child, ctx, Style::default(), out, &mut spans);
             }
             if !spans.is_empty() {
-                out.push(Line::from(spans));
+                out.extend(wrap_spans(spans, rctx.viewport_width));
             }
         }
 
@@ -209,14 +217,9 @@ fn render_node<'a>(
             render_table(node, ctx, out);
         }
 
-        NodeValue::TableRow(_) => {
+        NodeValue::TableRow(_) | NodeValue::TableCell => {
             drop(data);
-            render_table_row_direct(node, ctx, out);
-        }
-
-        NodeValue::TableCell => {
-            drop(data);
-            // Cells are handled inside row rendering.
+            // Handled inside render_table; no-op when encountered standalone.
         }
 
         // -- Raw HTML block -------------------------------------------------
@@ -311,9 +314,27 @@ fn render_list_item<'a>(
     item_num: u32,
     rctx: &RenderCtx<'_>,
 ) {
-    let prefix: String = match list_type {
-        ListType::Bullet => "  • ".to_string(),
-        ListType::Ordered => format!("  {}. ", item_num),
+    // Determine if this is a task item by checking its NodeValue directly.
+    // With `tasklist = true`, comrak uses TaskItem(Option<char>) instead of Item.
+    let task_checked: Option<bool> = {
+        let data = node.data.borrow();
+        if let NodeValue::TaskItem(symbol) = &data.value {
+            // None means unchecked ([ ]), Some(char) means checked ([x])
+            Some(symbol.is_some())
+        } else {
+            None
+        }
+    };
+
+    let indent_spaces = "  ".repeat(ctx.list_depth.saturating_sub(1));
+    let prefix: String = if let Some(checked) = task_checked {
+        let box_char = if checked { "☑ " } else { "☐ " };
+        format!("{}  {}", indent_spaces, box_char)
+    } else {
+        match list_type {
+            ListType::Bullet => format!("{}  • ", indent_spaces),
+            ListType::Ordered => format!("{}  {}. ", indent_spaces, item_num),
+        }
     };
 
     let mut inner: Vec<Line<'static>> = Vec::new();
@@ -347,50 +368,139 @@ fn render_list_item<'a>(
 // ---------------------------------------------------------------------------
 
 fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
+    // Collect all rows as (is_header, Vec<Vec<Span>>).
+    // In comrak, Table -> TableRow(bool) -> TableCell (flat, no TableHead/TableBody wrapper).
+    // The bool in TableRow(bool) is true for the header row.
+    let mut all_rows: Vec<(bool, Vec<Vec<Span<'static>>>)> = Vec::new();
+
     for child in node.children() {
         let data = child.data.borrow();
-        match &data.value {
-            NodeValue::TableRow(_) => {
-                drop(data);
-                render_table_row_direct(child, ctx, out);
-            }
-            _ => {
-                // TableHead / TableBody — recurse one level.
-                drop(data);
-                for grandchild in child.children() {
-                    let gdata = grandchild.data.borrow();
-                    if let NodeValue::TableRow(_) = &gdata.value {
-                        drop(gdata);
-                        render_table_row_direct(grandchild, ctx, out);
-                    } else {
-                        drop(gdata);
-                    }
+        if let NodeValue::TableRow(is_header) = data.value {
+            drop(data);
+            let mut cell_spans: Vec<Vec<Span<'static>>> = Vec::new();
+            for cell in child.children() {
+                let mut spans: Vec<Span<'static>> = Vec::new();
+                for inline_node in cell.children() {
+                    collect_inline(inline_node, ctx, Style::default(), out, &mut spans);
                 }
+                cell_spans.push(spans);
             }
+            all_rows.push((is_header, cell_spans));
+        } else {
+            drop(data);
+        }
+    }
+
+    if all_rows.is_empty() {
+        return;
+    }
+
+    // Compute max text width per column
+    let num_cols = all_rows
+        .iter()
+        .map(|(_, cells)| cells.len())
+        .max()
+        .unwrap_or(0);
+    let mut col_widths: Vec<usize> = vec![1; num_cols];
+    for (_, cells) in &all_rows {
+        for (i, spans) in cells.iter().enumerate() {
+            let w: usize = spans.iter().map(|s| s.content.len()).sum();
+            if i < col_widths.len() {
+                col_widths[i] = col_widths[i].max(w);
+            }
+        }
+    }
+
+    // Render rows with padding
+    let separator_style = Style::default().fg(BLOCKQUOTE_COLOR);
+    let mut header_done = false;
+
+    for (is_header, cells) in &all_rows {
+        let mut row_spans: Vec<Span<'static>> = vec![Span::raw("│ ")];
+        for (i, spans) in cells.iter().enumerate() {
+            if i > 0 {
+                row_spans.push(Span::raw(" │ "));
+            }
+            let cell_len: usize = spans.iter().map(|s| s.content.len()).sum();
+            let col_w = col_widths.get(i).copied().unwrap_or(1);
+            row_spans.extend(spans.iter().cloned());
+            // Pad with spaces after styled content
+            if cell_len < col_w {
+                row_spans.push(Span::raw(" ".repeat(col_w - cell_len)));
+            }
+        }
+        row_spans.push(Span::raw(" │"));
+        out.push(Line::from(row_spans));
+
+        // After header row, emit a separator
+        if *is_header && !header_done {
+            header_done = true;
+            let mut sep_parts: Vec<Span<'static>> =
+                vec![Span::styled("├─".to_string(), separator_style)];
+            for (i, &w) in col_widths.iter().enumerate() {
+                if i > 0 {
+                    sep_parts.push(Span::styled("─┼─".to_string(), separator_style));
+                }
+                sep_parts.push(Span::styled("─".repeat(w), separator_style));
+            }
+            sep_parts.push(Span::styled("─┤".to_string(), separator_style));
+            out.push(Line::from(sep_parts));
         }
     }
 }
 
-fn render_table_row_direct<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'static>>) {
-    let mut cell_spans: Vec<Vec<Span<'static>>> = Vec::new();
-    for cell in node.children() {
-        let mut spans: Vec<Span<'static>> = Vec::new();
-        for child in cell.children() {
-            collect_inline(child, ctx, Style::default(), out, &mut spans);
-        }
-        cell_spans.push(spans);
+// ---------------------------------------------------------------------------
+// Paragraph word wrap helper
+// ---------------------------------------------------------------------------
+
+/// Wrap a flat list of spans into multiple Lines, breaking at word boundaries
+/// so that no line exceeds `max_width` characters. Whitespace at wrap points
+/// is consumed (not carried to the next line).
+fn wrap_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Line<'static>> {
+    if max_width == 0 {
+        return vec![Line::from(spans)];
     }
-    if !cell_spans.is_empty() {
-        let mut row_spans: Vec<Span<'static>> = vec![Span::raw("| ")];
-        for (i, spans) in cell_spans.iter().enumerate() {
-            if i > 0 {
-                row_spans.push(Span::raw(" | "));
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut current_line: Vec<Span<'static>> = Vec::new();
+    let mut current_len: usize = 0;
+
+    for span in spans {
+        let style = span.style;
+        let text = span.content.into_owned();
+
+        // Split span text into words (preserving the style)
+        for word in text.split_inclusive(' ') {
+            let word_len = word.chars().count();
+
+            if current_len + word_len > max_width && current_len > 0 {
+                // Flush current line
+                lines.push(Line::from(std::mem::take(&mut current_line)));
+                current_len = 0;
+                // Trim leading space from word if it starts with space
+                let trimmed = word.trim_start();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let trimmed_len = trimmed.chars().count();
+                current_line.push(Span::styled(trimmed.to_string(), style));
+                current_len = trimmed_len;
+            } else {
+                current_line.push(Span::styled(word.to_string(), style));
+                current_len += word_len;
             }
-            row_spans.extend(spans.iter().cloned());
         }
-        row_spans.push(Span::raw(" |"));
-        out.push(Line::from(row_spans));
     }
+
+    if !current_line.is_empty() {
+        lines.push(Line::from(current_line));
+    }
+
+    if lines.is_empty() {
+        lines.push(Line::from(vec![]));
+    }
+
+    lines
 }
 
 // ---------------------------------------------------------------------------
@@ -534,10 +644,12 @@ fn heading_style(level: u8) -> (String, Style) {
             "  ▸ ".to_string(),
             Style::default().fg(H3_COLOR).add_modifier(Modifier::BOLD),
         ),
-        _ => (
+        4 => (
             "    · ".to_string(),
             Style::default().fg(H4_COLOR).add_modifier(Modifier::BOLD),
         ),
+        5 => ("      - ".to_string(), Style::default().fg(H5_COLOR)),
+        _ => ("        ~ ".to_string(), Style::default().fg(H6_COLOR)),
     }
 }
 
@@ -643,6 +755,42 @@ mod tests {
         assert!(!result.is_empty());
         let span = first_span(&result, 0);
         assert_eq!(span.style.fg, Some(H4_COLOR));
+    }
+
+    #[test]
+    fn test_h5_colored() {
+        let result = render(&lines_from("##### H5 heading"), 80);
+        assert!(!result.is_empty());
+        let span = first_span(&result, 0);
+        assert_eq!(
+            span.style.fg,
+            Some(H5_COLOR),
+            "H5 must use H5_COLOR; got: {:?}",
+            span.style.fg
+        );
+        // H5 should NOT be bold
+        assert!(
+            !span.style.add_modifier.contains(Modifier::BOLD),
+            "H5 prefix must not be bold"
+        );
+    }
+
+    #[test]
+    fn test_h6_colored() {
+        let result = render(&lines_from("###### H6 heading"), 80);
+        assert!(!result.is_empty());
+        let span = first_span(&result, 0);
+        assert_eq!(
+            span.style.fg,
+            Some(H6_COLOR),
+            "H6 must use H6_COLOR; got: {:?}",
+            span.style.fg
+        );
+        // H6 should NOT be bold
+        assert!(
+            !span.style.add_modifier.contains(Modifier::BOLD),
+            "H6 prefix must not be bold"
+        );
     }
 
     // -- Inline emphasis ----------------------------------------------------
@@ -773,6 +921,65 @@ mod tests {
         assert!(
             result.iter().any(|l| span_text(l).contains("2.")),
             "ordered list must number second item"
+        );
+    }
+
+    // -- Task list checkboxes (T-95) ----------------------------------------
+
+    #[test]
+    fn test_task_list_unchecked() {
+        let result = render(&lines_from("- [ ] todo item"), 80);
+        let all = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(
+            all.contains('☐'),
+            "unchecked task must show ☐, got: {:?}",
+            all
+        );
+    }
+
+    #[test]
+    fn test_task_list_checked() {
+        let result = render(&lines_from("- [x] done item"), 80);
+        let all = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(
+            all.contains('☑'),
+            "checked task must show ☑, got: {:?}",
+            all
+        );
+    }
+
+    // -- Nested list indentation (T-96) ------------------------------------
+
+    #[test]
+    fn test_nested_list_indented() {
+        let src = "- outer\n  - inner";
+        let result = render(&lines_from(src), 80);
+        let texts: Vec<String> = result.iter().map(|l| span_text(l)).collect();
+        // Find lines with "outer" and "inner"
+        let outer_line = texts
+            .iter()
+            .find(|t| t.contains("outer"))
+            .expect("outer missing");
+        let inner_line = texts
+            .iter()
+            .find(|t| t.contains("inner"))
+            .expect("inner missing");
+        // Inner should have more leading spaces than outer
+        let outer_spaces = outer_line.chars().take_while(|c| c.is_whitespace()).count();
+        let inner_spaces = inner_line.chars().take_while(|c| c.is_whitespace()).count();
+        assert!(
+            inner_spaces > outer_spaces,
+            "inner list item should be indented more than outer; outer={:?}, inner={:?}",
+            outer_line,
+            inner_line
         );
     }
 
@@ -931,8 +1138,39 @@ mod tests {
         assert!(!result.is_empty());
         let text = span_text(&result[0]);
         assert!(
-            text.contains("|"),
+            text.contains('|'),
             "table formatting missing for empty cells"
+        );
+    }
+
+    // -- T-97: Table alignment + header separator ---------------------------
+
+    #[test]
+    fn test_table_has_header_separator() {
+        let src = "| A | B |\n|---|---|\n| 1 | 2 |";
+        let result = render(&lines_from(src), 80);
+        let texts: Vec<String> = result.iter().map(|l| span_text(l)).collect();
+        assert!(
+            texts.iter().any(|t| t.contains('├') || t.contains('┼')),
+            "table must have header separator; got: {:?}",
+            texts
+        );
+    }
+
+    #[test]
+    fn test_table_columns_padded() {
+        // Column A has "Short" (5) and "A longer value" (14) — header should be padded
+        let src = "| Short | B |\n|---|---|\n| A longer value | x |";
+        let result = render(&lines_from(src), 80);
+        // Both rows should have the same visual structure
+        assert!(!result.is_empty());
+        // The header row "Short" cell should be padded to match "A longer value" width
+        // Check that the header row text is longer than just "| Short | B |"
+        let header_text = span_text(&result[0]);
+        assert!(
+            header_text.len() > "│ Short │ B │".len(),
+            "header cells should be padded; got: {:?}",
+            header_text
         );
     }
 
@@ -1002,5 +1240,45 @@ mod tests {
                 .map(|s| s.style.fg)
                 .collect::<Vec<_>>()
         );
+    }
+
+    // -- T-98: Paragraph word wrap ------------------------------------------
+
+    #[test]
+    fn test_paragraph_wraps_long_line() {
+        // 10-word sentence, each word is "word" (4 chars) + space = 5 chars × 10 = 50 chars
+        // Wrap at width=20 should produce multiple lines
+        let src = "word word word word word word word word word word";
+        let result = render(&lines_from(src), 20);
+        assert!(
+            result.len() > 1,
+            "long paragraph must wrap to multiple lines at width=20, got {} lines",
+            result.len()
+        );
+    }
+
+    #[test]
+    fn test_paragraph_no_wrap_short_line() {
+        let src = "short line";
+        let result = render(&lines_from(src), 80);
+        assert_eq!(result.len(), 1, "short paragraph must stay on one line");
+    }
+
+    #[test]
+    fn test_paragraph_wrap_preserves_content() {
+        let words = "alpha beta gamma delta epsilon";
+        let result = render(&lines_from(words), 15);
+        let all_text: String = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join(" ");
+        for word in words.split_whitespace() {
+            assert!(
+                all_text.contains(word),
+                "word {:?} lost after wrapping",
+                word
+            );
+        }
     }
 }
