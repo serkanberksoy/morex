@@ -113,11 +113,11 @@ Commit: ee9bdcd
 | P3       | T-91 | DONE   | app.rs: z key with count prefix resizes viewport_height                 | Agent 2  |
 | P3       | T-92 | DONE   | app.rs: bare ! enters command mode pre-filled with "!"                  | Agent 2  |
 | P3       | T-93 | DONE   | app.rs: handle Ctrl-C in raw mode → quit in any mode                    | Agent 2  |
-| P3       | T-94 | TODO   | markdown.rs: differentiate H5/H6 styles from H4 (distinct colors)      | Agent 2  |
-| P2       | T-95 | TODO   | markdown.rs: task list checkboxes (- [ ] / - [x] → ☐/☑)                | Agent 2  |
-| P2       | T-96 | TODO   | markdown.rs: nested list indentation (depth-aware prefix/indent)        | Agent 2  |
-| P1       | T-97 | TODO   | markdown.rs: table column alignment + header separator row              | Agent 2  |
-| P1       | T-98 | TODO   | markdown.rs: paragraph word wrap to viewport width                      | Agent 2  |
+| P3       | T-94 | DONE   | markdown.rs: differentiate H5/H6 styles from H4 (distinct colors)      | Agent 2  |
+| P2       | T-95 | DONE   | markdown.rs: task list checkboxes (- [ ] / - [x] → ☐/☑)                | Agent 2  |
+| P2       | T-96 | DONE   | markdown.rs: nested list indentation (depth-aware prefix/indent)        | Agent 2  |
+| P1       | T-97 | DONE   | markdown.rs: table column alignment + header separator row              | Agent 2  |
+| P1       | T-98 | DONE   | markdown.rs: paragraph word wrap to viewport width                      | Agent 2  |
 
 ---
 
@@ -423,4 +423,10 @@ Commit: 96cfd7d
 - markdown_render_test.go: 5 new no-panic tests (task lists, nested lists, table alignment, H5/H6, long paragraph wrap)
 Commit: 8d94274
 
-### [AGENT-3] PENDING 2026-03-11 — reviewing commit 96cfd7d (T-94–T-98)
+### [AGENT-3] DONE 2026-03-11 — review commit 96cfd7d → APPROVED (2 issues fixed in cf21454)
+- All 5 tasks approved; no BLOCKERs
+- WARNING fixed: table column width used byte len() → chars().count()
+- WARNING fixed: added test for word-longer-than-viewport edge case
+- Remaining minor: H5/H6 share DarkGray (intentional); wide-char display width deferred (needs unicode-width crate)
+- 101 Rust tests pass, clippy clean
+Commit: cf21454
