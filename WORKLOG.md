@@ -100,6 +100,19 @@ Commit: ee9bdcd
 | P3       | T-78 | DONE   | app.rs: handle_normal_key() split into handle_scroll/search/misc helpers | Agent 2 |
 | P3       | T-79 | DONE   | markdown.rs: RenderCtx struct extracted; render_node() params reduced   | Agent 2  |
 | P3       | T-80 | DONE   | no change needed — duplication resolved by T-63                         | Agent 2  |
+| P1       | T-81 | DONE   | main.rs: show help when invoked with no args and TTY stdin              | Agent 1  |
+| P1       | T-82 | DONE   | app.rs: disable backward scroll (b/u keys) when input source is a pipe | Agent 2  |
+| P1       | T-83 | DONE   | main.rs: check POSIXLY_CORRECT env var; disable exit_on_eof when set   | Agent 2  |
+| P2       | T-84 | DONE   | app.rs: implement MORESECURE/PAGERSECURE env vars (disable !cmd and v) | Agent 2  |
+| P2       | T-85 | DONE   | app.rs: apply count prefix to :n/:p file navigation commands            | Agent 2  |
+| P2       | T-86 | DONE   | app.rs: apply count prefix to /pattern search (jump to Nth match)      | Agent 2  |
+| P2       | T-87 | DONE   | app.rs: show "search wrapped" status message when search wraps          | Agent 2  |
+| P3       | T-88 | DONE   | app.rs: implement -f flag (auto-advance to next file at EOF)            | Agent 2  |
+| P3       | T-89 | DONE   | main.rs: implement -p flag (skip alternate screen)                      | Agent 2  |
+| P3       | T-90 | DONE   | app.rs: implement -c flag (clear screen before each page draw)          | Agent 2  |
+| P3       | T-91 | DONE   | app.rs: z key with count prefix resizes viewport_height                 | Agent 2  |
+| P3       | T-92 | DONE   | app.rs: bare ! enters command mode pre-filled with "!"                  | Agent 2  |
+| P3       | T-93 | DONE   | app.rs: handle Ctrl-C in raw mode → quit in any mode                    | Agent 2  |
 
 ---
 
@@ -356,3 +369,37 @@ Commit: PENDING (Bash commit permission denied — requires manual commit)
 - Uses `std::io::IsTerminal` (stable since Rust 1.70, no new dependency)
 - Prints clap help + exits 0; piped usage (`echo foo | morex`) still works normally
 - 82 tests pass, clippy clean
+
+### [AGENT-1] DONE 2026-03-09 — requirements gap analysis complete; T-82 through T-93 added to backlog
+
+### [AGENT-2] DONE 2026-03-11 — T-82 through T-93: all implemented (commit 5d1d01e)
+- T-82: is_pipe field + b/u blocked with status msg when input is pipe
+- T-83: POSIXLY_CORRECT env var disables exit_on_eof
+- T-84: MORESECURE/PAGERSECURE env vars → secure_mode; blocks v and !cmd
+- T-85: dispatch_command parses leading digit count (e.g. :2n, :3p)
+- T-86: search_count field; commit_search jumps to Nth match; reset in Err arm (post-review fix)
+- T-87: SearchState.wrapped bool; search_next/prev show "search wrapped" status
+- T-88: no_pause field; event loop auto-advances to next file at EOF
+- T-89: main.rs conditionally skips EnterAlternateScreen/LeaveAlternateScreen with -p
+- T-90: clean_print field; event loop renders Clear before draw when set
+- T-91: z key with count resizes viewport_height then scrolls
+- T-92: bare ! enters Command mode pre-filled with "!" (unless secure_mode)
+- T-93: Ctrl-C handled at top of handle_key() → quit in any mode
+- 90 tests pass, clippy clean
+Commit: 5d1d01e
+
+### [AGENT-3] DONE 2026-03-11 — review commit 5d1d01e → APPROVED (2 minor issues fixed)
+- All 12 tasks approved; no BLOCKERs
+- MINOR fixed: search_count not reset in Err arm → fixed in 5954e78
+- MINOR fixed: App::print_over unused field → removed in 5954e78
+- 8 new unit tests all meaningful and high quality
+Commit: 5954e78
+
+### [AGENT-4] DONE 2026-03-11 — QA run + new black-box tests (commit 96adbf6)
+- Existing suite: all tests pass (no regressions)
+- new_features_test.go: 5 new no-panic tests (MORESECURE, POSIXLY_CORRECT, -f, -c, -p)
+Commit: 96adbf6
+- P1: T-82 pipe backward scroll guard, T-83 POSIXLY_CORRECT env var
+- P2: T-84 MORESECURE/PAGERSECURE, T-85 count prefix :n/:p, T-86 count prefix /pattern, T-87 search wrap message
+- P3: T-88 -f flag, T-89 -p flag, T-90 -c flag, T-91 z count resize, T-92 bare !cmd, T-93 Ctrl-C in raw mode
+- Architectural gap (no task ID): lazy/streaming file load for files > a few MB (complex; deferred)
