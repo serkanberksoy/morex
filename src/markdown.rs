@@ -404,7 +404,7 @@ fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'st
     let mut col_widths: Vec<usize> = vec![1; num_cols];
     for (_, cells) in &all_rows {
         for (i, spans) in cells.iter().enumerate() {
-            let w: usize = spans.iter().map(|s| s.content.len()).sum();
+            let w: usize = spans.iter().map(|s| s.content.chars().count()).sum();
             if i < col_widths.len() {
                 col_widths[i] = col_widths[i].max(w);
             }
@@ -421,7 +421,7 @@ fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'st
             if i > 0 {
                 row_spans.push(Span::raw(" │ "));
             }
-            let cell_len: usize = spans.iter().map(|s| s.content.len()).sum();
+            let cell_len: usize = spans.iter().map(|s| s.content.chars().count()).sum();
             let col_w = col_widths.get(i).copied().unwrap_or(1);
             row_spans.extend(spans.iter().cloned());
             // Pad with spaces after styled content
@@ -1280,5 +1280,18 @@ mod tests {
                 word
             );
         }
+    }
+
+    #[test]
+    fn test_paragraph_word_longer_than_max_width() {
+        // A single word longer than max_width must not be dropped or split mid-word.
+        let src = "superlongword";
+        let result = render(&lines_from(src), 5);
+        let all_text: String = result.iter().map(|l| span_text(l)).collect::<Vec<_>>().join("");
+        assert!(
+            all_text.contains("superlongword"),
+            "word longer than viewport must still appear in output; got: {:?}",
+            all_text
+        );
     }
 }
