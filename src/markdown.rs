@@ -12,6 +12,7 @@ use syntect::easy::HighlightLines;
 use syntect::highlighting::{Theme, ThemeSet};
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
+use unicode_width::UnicodeWidthStr;
 
 static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
 static THEME_SET: OnceLock<ThemeSet> = OnceLock::new();
@@ -53,6 +54,7 @@ pub fn render(lines: &[String], viewport_width: usize) -> Vec<Line<'static>> {
     opts.extension.table = true;
     opts.extension.autolink = true;
     opts.extension.tasklist = true;
+    opts.extension.superscript = true;
 
     let root = comrak::parse_document(&arena, &src, &opts);
 
@@ -227,10 +229,14 @@ fn render_node<'a>(
             let literal = html.literal.clone();
             drop(data);
             for line in literal.lines() {
-                out.push(Line::from(Span::styled(
-                    line.to_string(),
-                    Style::default().fg(BLOCKQUOTE_COLOR),
-                )));
+                let text = strip_html_tags(line);
+                let text = text.trim();
+                if !text.is_empty() {
+                    out.push(Line::from(Span::styled(
+                        text.to_string(),
+                        Style::default().fg(BLOCKQUOTE_COLOR),
+                    )));
+                }
             }
         }
 
@@ -350,7 +356,7 @@ fn render_list_item<'a>(
             out.push(Line::from(spans));
             first = false;
         } else {
-            let indent = " ".repeat(prefix.len());
+            let indent = " ".repeat(UnicodeWidthStr::width(prefix.as_str()));
             let mut spans: Vec<Span<'static>> = vec![Span::raw(indent)];
             spans.extend(line.spans);
             out.push(Line::from(spans));
@@ -404,15 +410,36 @@ fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'st
     let mut col_widths: Vec<usize> = vec![1; num_cols];
     for (_, cells) in &all_rows {
         for (i, spans) in cells.iter().enumerate() {
-            let w: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+            let w: usize = spans
+                .iter()
+                .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+                .sum();
             if i < col_widths.len() {
                 col_widths[i] = col_widths[i].max(w);
             }
         }
     }
 
+    // Detect if any row is a header
+    let has_header = all_rows.iter().any(|(is_hdr, _)| *is_hdr);
+
     // Render rows with padding
     let separator_style = Style::default().fg(BLOCKQUOTE_COLOR);
+
+    // If no header, emit a top border before the first row
+    if !has_header && !all_rows.is_empty() {
+        let mut top_parts: Vec<Span<'static>> =
+            vec![Span::styled("┌─".to_string(), separator_style)];
+        for (i, &w) in col_widths.iter().enumerate() {
+            if i > 0 {
+                top_parts.push(Span::styled("─┬─".to_string(), separator_style));
+            }
+            top_parts.push(Span::styled("─".repeat(w), separator_style));
+        }
+        top_parts.push(Span::styled("─┐".to_string(), separator_style));
+        out.push(Line::from(top_parts));
+    }
+
     let mut header_done = false;
 
     for (is_header, cells) in &all_rows {
@@ -421,7 +448,10 @@ fn render_table<'a>(node: &'a AstNode<'a>, ctx: &Context, out: &mut Vec<Line<'st
             if i > 0 {
                 row_spans.push(Span::raw(" │ "));
             }
-            let cell_len: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+            let cell_len: usize = spans
+                .iter()
+                .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+                .sum();
             let col_w = col_widths.get(i).copied().unwrap_or(1);
             row_spans.extend(spans.iter().cloned());
             // Pad with spaces after styled content
@@ -471,7 +501,7 @@ fn wrap_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Line<'static>>
 
         // Split span text into words (preserving the style)
         for word in text.split_inclusive(' ') {
-            let word_len = word.chars().count();
+            let word_len = UnicodeWidthStr::width(word);
 
             if current_len + word_len > max_width && current_len > 0 {
                 // Flush current line
@@ -482,7 +512,7 @@ fn wrap_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Line<'static>>
                 if trimmed.is_empty() {
                     continue;
                 }
-                let trimmed_len = trimmed.chars().count();
+                let trimmed_len = UnicodeWidthStr::width(trimmed);
                 current_line.push(Span::styled(trimmed.to_string(), style));
                 current_len = trimmed_len;
             } else {
@@ -501,6 +531,26 @@ fn wrap_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Line<'static>>
     }
 
     lines
+}
+
+// ---------------------------------------------------------------------------
+// HTML tag stripping helper
+// ---------------------------------------------------------------------------
+
+/// Strip HTML tags from a string, returning visible text content.
+/// This is a simple regex-free implementation sufficient for CommonMark HTML.
+fn strip_html_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -607,11 +657,23 @@ fn collect_inline<'a>(
         NodeValue::HtmlInline(html) => {
             let content = html.clone();
             drop(data);
-            spans.push(Span::styled(content, Style::default().fg(BLOCKQUOTE_COLOR)));
+            let text = strip_html_tags(&content);
+            if !text.is_empty() {
+                spans.push(Span::styled(text, Style::default().fg(BLOCKQUOTE_COLOR)));
+            }
         }
 
         NodeValue::Escaped => {
             drop(data);
+            for child in node.children() {
+                collect_inline(child, ctx, base_style, out, spans);
+            }
+        }
+
+        NodeValue::Superscript => {
+            drop(data);
+            // Render as ^content since terminals lack true superscript
+            spans.push(Span::styled("^".to_string(), Style::default()));
             for child in node.children() {
                 collect_inline(child, ctx, base_style, out, spans);
             }
@@ -1287,11 +1349,99 @@ mod tests {
         // A single word longer than max_width must not be dropped or split mid-word.
         let src = "superlongword";
         let result = render(&lines_from(src), 5);
-        let all_text: String = result.iter().map(|l| span_text(l)).collect::<Vec<_>>().join("");
+        let all_text: String = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("");
         assert!(
             all_text.contains("superlongword"),
             "word longer than viewport must still appear in output; got: {:?}",
             all_text
         );
+    }
+
+    // -- T-99: unicode-width for CJK/emoji ----------------------------------
+
+    #[test]
+    fn test_table_unicode_cell_width() {
+        // CJK chars are width-2; table should not panic and should produce output
+        let src = "| 日本語 | text |\n|---|---|\n| a | b |";
+        let result = render(&lines_from(src), 80);
+        assert!(
+            !result.is_empty(),
+            "table with CJK content must produce output"
+        );
+    }
+
+    // -- T-101: HTML block/inline tag stripping -----------------------------
+
+    #[test]
+    fn test_html_block_tags_stripped() {
+        let src = "<p>Hello world</p>";
+        let result = render(&lines_from(src), 80);
+        let all = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(
+            all.contains("Hello world"),
+            "HTML block text must be shown; got: {:?}",
+            all
+        );
+        assert!(
+            !all.contains('<'),
+            "HTML tags must be stripped; got: {:?}",
+            all
+        );
+    }
+
+    #[test]
+    fn test_html_block_empty_tags_hidden() {
+        // A tag-only line like "<br>" should produce no output line
+        let src = "<br>";
+        let result = render(&lines_from(src), 80);
+        // Either empty or whitespace-only — no visible content
+        let all = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("")
+            .trim()
+            .to_string();
+        assert!(
+            all.is_empty(),
+            "empty HTML tag must produce no visible output; got: {:?}",
+            all
+        );
+    }
+
+    // -- T-102: Superscript -------------------------------------------------
+
+    #[test]
+    fn test_superscript_no_panic() {
+        let src = "E = mc^2^";
+        let result = render(&lines_from(src), 80);
+        assert!(!result.is_empty(), "superscript must not panic");
+        let all = result
+            .iter()
+            .map(|l| span_text(l))
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(all.contains("mc"), "superscript base text must appear");
+    }
+
+    // -- T-103: Table with no header row ------------------------------------
+
+    #[test]
+    fn test_table_no_header_no_panic() {
+        // A table-like structure with no header (just data rows)
+        // This is not standard GFM — GFM requires a header. Test that the renderer
+        // handles whatever comrak emits gracefully.
+        let src = "| a | b |\n| 1 | 2 |";
+        let result = render(&lines_from(src), 80);
+        // Must not panic; may produce 0 or more lines
+        let _ = result;
     }
 }
