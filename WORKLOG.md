@@ -118,13 +118,13 @@ Commit: ee9bdcd
 | P2       | T-96 | DONE   | markdown.rs: nested list indentation (depth-aware prefix/indent)        | Agent 2  |
 | P1       | T-97 | DONE   | markdown.rs: table column alignment + header separator row              | Agent 2  |
 | P1       | T-98 | DONE   | markdown.rs: paragraph word wrap to viewport width                      | Agent 2  |
-| P2       | T-99 | TODO   | markdown.rs: use unicode-width crate for display-width in table+wrap    | Agent 2  |
-| P3       | T-100| TODO   | markdown.rs: fix list continuation indent to use char count not bytes   | Agent 2  |
-| P2       | T-101| TODO   | markdown.rs: HTML block/inline rendering — strip tags, show text        | Agent 2  |
-| P3       | T-102| TODO   | markdown.rs: superscript support via comrak extension (^text^)          | Agent 2  |
-| P3       | T-103| TODO   | markdown.rs: table with no header row — add top border for clarity      | Agent 2  |
-| P1       | T-104| TODO   | docs: comprehensive README.md (features, install, usage, keybindings)   | Agent 1  |
-| P1       | T-105| TODO   | docs: user manual MANUAL.md (full reference + delta analysis)           | Agent 1  |
+| P2       | T-99 | DONE   | markdown.rs: use unicode-width crate for display-width in table+wrap    | Agent 2  |
+| P3       | T-100| DONE   | markdown.rs: fix list continuation indent to use display-width not bytes | Agent 2  |
+| P2       | T-101| DONE   | markdown.rs: HTML block/inline rendering — strip tags, show text        | Agent 2  |
+| P3       | T-102| DONE   | markdown.rs: superscript support via comrak extension (^text^)          | Agent 2  |
+| P3       | T-103| DONE   | markdown.rs: table with no header row — add top border for clarity      | Agent 2  |
+| P1       | T-104| DONE   | docs: comprehensive README.md (features, install, usage, keybindings)   | Agent 1  |
+| P1       | T-105| DONE   | docs: user manual MANUAL.md (full reference + delta analysis)           | Agent 1  |
 
 ---
 
@@ -437,3 +437,20 @@ Commit: 8d94274
 - Remaining minor: H5/H6 share DarkGray (intentional); wide-char display width deferred (needs unicode-width crate)
 - 101 Rust tests pass, clippy clean
 Commit: cf21454
+
+### [AGENT-2] DONE 2026-03-11 — T-99 through T-103: markdown rendering polish (commit d103fb4)
+- T-99: unicode-width crate added; table col widths + wrap_spans now use UnicodeWidthStr::width()
+- T-100: render_list_item continuation indent uses display-width (fixes •/☐/☑ misalignment)
+- T-101: strip_html_tags() helper added; HtmlBlock/HtmlInline now show stripped text, not raw tags
+- T-102: comrak superscript extension enabled; NodeValue::Superscript emits ^ prefix then text
+- T-103: render_table emits ┌─┬─┐ top border when table has no header row
+- 106 tests pass (5 new), clippy clean
+Commit: d103fb4
+
+### [AGENT-1] DONE 2026-03-11 — T-104/T-105: README and user manual (commit 26934bc)
+- README.md: features, installation, CLI options, keybindings table, MD elements, env vars, perf, comparisons
+- MANUAL.md: full reference manual including all commands, search, multi-file, pipe mode, security,
+  editor integration, and §13 Markdown renderer capability delta vs glow/mdcat
+Commit: 26934bc
+
+### [AGENT-3] PENDING 2026-03-11 — reviewing commit d103fb4 (T-99–T-103)
