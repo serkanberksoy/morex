@@ -118,6 +118,13 @@ Commit: ee9bdcd
 | P2       | T-96 | DONE   | markdown.rs: nested list indentation (depth-aware prefix/indent)        | Agent 2  |
 | P1       | T-97 | DONE   | markdown.rs: table column alignment + header separator row              | Agent 2  |
 | P1       | T-98 | DONE   | markdown.rs: paragraph word wrap to viewport width                      | Agent 2  |
+| P2       | T-99 | TODO   | markdown.rs: use unicode-width crate for display-width in table+wrap    | Agent 2  |
+| P3       | T-100| TODO   | markdown.rs: fix list continuation indent to use char count not bytes   | Agent 2  |
+| P2       | T-101| TODO   | markdown.rs: HTML block/inline rendering — strip tags, show text        | Agent 2  |
+| P3       | T-102| TODO   | markdown.rs: superscript support via comrak extension (^text^)          | Agent 2  |
+| P3       | T-103| TODO   | markdown.rs: table with no header row — add top border for clarity      | Agent 2  |
+| P1       | T-104| TODO   | docs: comprehensive README.md (features, install, usage, keybindings)   | Agent 1  |
+| P1       | T-105| TODO   | docs: user manual MANUAL.md (full reference + delta analysis)           | Agent 1  |
 
 ---
 
