@@ -453,4 +453,8 @@ Commit: d103fb4
   editor integration, and §13 Markdown renderer capability delta vs glow/mdcat
 Commit: 26934bc
 
-### [AGENT-3] PENDING 2026-03-11 — reviewing commit d103fb4 (T-99–T-103)
+### [AGENT-3] DONE 2026-03-11 — review commit d103fb4 → APPROVED (no fixes required)
+- All 5 tasks approved; no BLOCKERs; no fixes required
+- Low observations only: test_table_unicode_cell_width is a smoke test; strip_html_tags has known CDATA/attr-value edge cases (within stated scope); test_table_no_header_no_panic is minimal
+- 106 Rust tests pass, clippy clean
+- Active backlog: EMPTY — all T-01 through T-105 DONE
