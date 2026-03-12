@@ -1,3 +1,4 @@
+use regex::Regex;
 use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
@@ -26,6 +27,35 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_status(frame, app, chunks[1]);
 }
 
+/// Build highlighted spans for a line using a compiled regex.
+fn highlight_spans_with(re: &Regex, line: &str) -> Vec<Span<'static>> {
+    let highlight_style = Style::default()
+        .bg(Color::Yellow)
+        .fg(Color::Black)
+        .add_modifier(Modifier::BOLD);
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut pos = 0;
+
+    for m in re.find_iter(line) {
+        if pos < m.start() {
+            spans.push(Span::raw(line[pos..m.start()].to_string()));
+        }
+        spans.push(Span::styled(line[m.start()..m.end()].to_string(), highlight_style));
+        pos = m.end();
+    }
+
+    if pos < line.len() {
+        spans.push(Span::raw(line[pos..].to_string()));
+    }
+
+    if spans.is_empty() {
+        spans.push(Span::raw(line.to_string()));
+    }
+
+    spans
+}
+
 fn build_content_lines(app: &App, height: usize) -> Vec<Line<'static>> {
     // When in markdown mode, use the pre-rendered cache (populated before draw).
     if app.is_markdown {
@@ -44,12 +74,28 @@ fn build_content_lines(app: &App, height: usize) -> Vec<Line<'static>> {
     let start = app.top_line;
     let end = (start + height).min(total);
 
+    // Live preview: compile search_input while the user is typing.
+    // Falls back to the committed search pattern in Normal mode.
+    let live_re: Option<Regex> = if app.mode == Mode::Search && !app.search_input.is_empty() {
+        Regex::new(&app.search_input).ok()
+    } else {
+        None
+    };
+
     let mut lines: Vec<Line<'static>> = Vec::with_capacity(end.saturating_sub(start));
 
     for line_idx in start..end {
         let line_str = &buffer.lines[line_idx];
 
-        if app.search.has_pattern() && app.search.matches_on_line(line_idx) {
+        if let Some(ref re) = live_re {
+            // Live highlight: show matches as the user types
+            if re.is_match(line_str) {
+                lines.push(Line::from(highlight_spans_with(re, line_str)));
+            } else {
+                lines.push(Line::raw(line_str.clone()));
+            }
+        } else if app.search.has_pattern() && app.search.matches_on_line(line_idx) {
+            // Committed pattern highlight (after Enter)
             let spans_info = app.search.highlight_line(line_str, line_idx);
             let spans: Vec<Span<'static>> = spans_info
                 .into_iter()
